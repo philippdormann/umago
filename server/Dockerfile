@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.29.0
 
 # ---- web: build the Svelte UI ----
-FROM ghcr.io/philippdormann/bun:1.4.4@sha256:88fd80de9f2719f378c01171510ecc5283445e471ce72d8f6dd92a4767ab9127 AS web
+FROM ghcr.io/philippdormann/bun:1.4.5@sha256:233cfccb81754d5f2051da2f6db73b1ab4d6cc92f00e88f47aa75070dff18046 AS web
 WORKDIR /src
 COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile
