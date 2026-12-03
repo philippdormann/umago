@@ -96,7 +96,9 @@ func hasFavicon(v any) bool {
 	}
 }
 
-var domainRe = regexp.MustCompile(`^(localhost|([a-z0-9-]+\.)+[a-z]{2,63})(:\d{1,5})?$`)
+// A host is either a dotted name with an alphabetic suffix, or a single
+// label like localhost or an intranet name. IP literals stay out.
+var domainRe = regexp.MustCompile(`^([a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,63}|[a-z0-9]([a-z0-9-]*[a-z0-9])?)(:\d{1,5})?$`)
 
 // NormaliseDomain lower-cases, strips scheme, path and a leading www.
 func NormaliseDomain(raw string) (string, error) {
