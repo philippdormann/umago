@@ -6,18 +6,19 @@
   const items = $derived(toastStore.items)
 </script>
 
-{#if items.length > 0}
-  <div class="toasts" role="status" aria-live="polite">
-    {#each items as t (t.id)}
-      <div class="toast">
-        <span class="msg">{t.message}</span>
-        <button type="button" class="close" aria-label="Dismiss" onclick={() => dismissToast(t.id)}>×</button>
-      </div>
-    {/each}
-  </div>
-{/if}
+<!-- The live region must exist before toasts are inserted, otherwise
+     screen readers often miss the announcement (WCAG 4.1.3). -->
+<div class="toasts" role="status" aria-live="polite">
+  {#each items as t (t.id)}
+    <div class="toast">
+      <span class="msg">{t.message}</span>
+      <button type="button" class="close" aria-label={`Dismiss: ${t.message}`} onclick={() => dismissToast(t.id)}>×</button>
+    </div>
+  {/each}
+</div>
 
 <style>
+  .toasts:empty { display: none; }
   .toasts {
     position: fixed;
     left: 50%;

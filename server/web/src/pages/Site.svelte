@@ -736,10 +736,10 @@
     <span class="domain">{site.domain}</span>
     {#if live > 0}<span class="live"><span class="dot"></span>{live} online</span>{/if}
     <span class="spacer"></span>
-    <div class="ranges"><Segment options={RANGES.map((r) => ({ value: r, label: r }))} value={range === 'custom' ? ((site.default_range || DEFAULT_RANGE) as Exclude<Range, 'custom'>) : range || DEFAULT_RANGE} gap={14} onchange={(r) => { range = r; compare = false }} /></div>
+    <div class="ranges"><Segment options={RANGES.map((r) => ({ value: r, label: r }))} value={range === 'custom' ? ((site.default_range || DEFAULT_RANGE) as Exclude<Range, 'custom'>) : range || DEFAULT_RANGE} gap={14} label="Date range" onchange={(r) => { range = r; compare = false }} /></div>
     <button type="button" class="plain" class:on={range === 'custom'} onclick={() => { range = 'custom' }}>Custom</button>
     <button type="button" class="plain" class:on={compare} disabled={hasFilters} title={hasFilters ? 'Compare is unavailable while filters are active. Clear filters to overlay the previous window' : 'Overlay the previous window'} onclick={() => (compare = !compare)}>Compare</button>
-    {#if canWrite}<button type="button" class="plain" class:on={settingsOpen} onclick={() => (settingsOpen = !settingsOpen)}>Settings</button>{/if}
+    {#if canWrite}<button type="button" class="plain" class:on={settingsOpen} aria-expanded={settingsOpen} aria-controls="site-settings" onclick={() => (settingsOpen = !settingsOpen)}>Settings</button>{/if}
   </div>
   {#if range === 'custom'}
     <div class="custom-range">
@@ -750,7 +750,7 @@
   {/if}
 
   {#if settingsOpen}
-    <div class="settings" transition:panel>
+    <div id="site-settings" class="settings" transition:panel>
       <div class="setting">
         <div class="text"><div class="label">Tracking code</div><div class="hint">Paste before the closing &lt;/head&gt; tag. No cookies, no consent banner needed.</div></div>
       </div>
@@ -768,7 +768,7 @@
       </div>
       <div class="setting">
         <div class="text"><div class="label">Default date range</div><div class="hint">The range this dashboard opens on, remembered for {site.name}</div></div>
-        <div class="ranges-setting"><Segment options={RANGES.map((r) => ({ value: r, label: r }))} value={(site.default_range || DEFAULT_RANGE) as Range} gap={14} onchange={pickDefaultRange} /></div>
+        <div class="ranges-setting"><Segment options={RANGES.map((r) => ({ value: r, label: r }))} value={(site.default_range || DEFAULT_RANGE) as Range} gap={14} label="Default date range" onchange={pickDefaultRange} /></div>
       </div>
       <div class="setting">
         <div class="text"><div class="label">Accent colour</div><div class="hint">Replaces the account colour while you are looking at this site</div></div>
@@ -1108,7 +1108,7 @@
           <div class="card-title">{mapView === 'live' ? 'Live' : 'Visitors by country'}</div>
           <div class="map-controls">
             <span class="hint">{mapView === 'live' ? `${liveData?.total ?? live} online` : `${stats.breakdowns.country.length} ${stats.breakdowns.country.length === 1 ? 'country' : 'countries'}`}</span>
-            <Segment options={[{ value: 'live', label: 'Live' }, { value: 'range', label: range }]} value={mapView} gap={14} onchange={(v) => (mapView = v)} />
+            <Segment options={[{ value: 'live', label: 'Live' }, { value: 'range', label: range }]} value={mapView} gap={14} label="Map view" onchange={(v) => (mapView = v)} />
           </div>
         </div>
         {#if mapView === 'live'}

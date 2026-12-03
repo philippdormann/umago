@@ -10,6 +10,7 @@
   import Sparkline from '../lib/ui/Sparkline.svelte'
   import Input from '../lib/ui/Input.svelte'
   import Button from '../lib/ui/Button.svelte'
+  import ReorderButtons from '../lib/ui/ReorderButtons.svelte'
   import SitesXError from '../lib/ui/SitesXError.svelte'
   import Modal from '../lib/ui/Modal.svelte'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
@@ -88,6 +89,12 @@
     dismissed = false
     load()
   }
+  function applyOrder(ids: string[]) {
+    if (!sites) return
+    const byId = new Map(sites.map((s) => [s.id, s]))
+    sites = ids.map((id) => byId.get(id)!)
+    api.reorderSites(ids).then((r) => (sites = r.sites)).catch(() => load())
+  }
   function dropOn(target: Site) {
     const from = dragging
     dragging = null
@@ -96,9 +103,17 @@
     const ids = sites.map((x) => x.id)
     ids.splice(ids.indexOf(from), 1)
     ids.splice(ids.indexOf(target.id), 0, from)
-    const byId = new Map(sites.map((s) => [s.id, s]))
-    sites = ids.map((id) => byId.get(id)!)
-    api.reorderSites(ids).then((r) => (sites = r.sites)).catch(() => load())
+    applyOrder(ids)
+  }
+  /** Keyboard equivalent of drag-to-reorder. */
+  function move(s: Site, dir: -1 | 1) {
+    if (!sites) return
+    const ids = sites.map((x) => x.id)
+    const i = ids.indexOf(s.id)
+    const j = i + dir
+    if (i < 0 || j < 0 || j >= ids.length) return
+    ;[ids[i], ids[j]] = [ids[j], ids[i]]
+    applyOrder(ids)
   }
   const total = $derived((sites ?? []).reduce((a, s) => a + (s.card?.visitors ?? 0), 0))
   const live = $derived((sites ?? []).reduce((a, s) => a + (s.live ?? 0), 0))
@@ -111,7 +126,7 @@
   </div>
 
   <div class="list">
-    {#each sites as s (s.id)}
+    {#each sites as s, i (s.id)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="item"
@@ -145,6 +160,14 @@
           >
             <svg width="8" height="12" viewBox="0 0 8 12" fill="currentColor"><circle cx="2" cy="2" r="1.1" /><circle cx="6" cy="2" r="1.1" /><circle cx="2" cy="6" r="1.1" /><circle cx="6" cy="6" r="1.1" /><circle cx="2" cy="10" r="1.1" /><circle cx="6" cy="10" r="1.1" /></svg>
           </span>
+          <ReorderButtons
+            disabledUp={i === 0}
+            disabledDown={i === sites.length - 1}
+            upLabel={`Move ${s.name} up`}
+            downLabel={`Move ${s.name} down`}
+            onmoveup={() => move(s, -1)}
+            onmovedown={() => move(s, 1)}
+          />
           <a href="/s/{s.id}" onclick={link} class="main">
             <Icon src={s.has_favicon ? siteIconURL(s.id) : ''} size={22} />
             <div class="text">

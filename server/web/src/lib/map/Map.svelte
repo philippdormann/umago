@@ -82,6 +82,8 @@
 
 <style>
   .map { position: relative; width: 100%; height: 100%; }
-  .map :global(.maplibregl-canvas) { outline: none; }
+  /* MapLibre makes the canvas focusable for keyboard pan/zoom — keep a
+     visible focus indicator (WCAG 2.4.7). */
+  .map :global(.maplibregl-canvas:focus-visible) { outline: 2px solid var(--up-accent-hover); outline-offset: -2px; }
   .map :global(.maplibregl-ctrl-logo) { display: none; }
 </style>

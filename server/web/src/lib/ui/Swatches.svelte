@@ -28,13 +28,14 @@
 
 <div class="swatches">
   {#if inherit}
-    <button type="button" class="reset" class:on={!value} onclick={() => { typed = ''; onpick('') }}>{inherit}</button>
+    <button type="button" class="reset" class:on={!value} aria-pressed={!value} onclick={() => { typed = ''; onpick('') }}>{inherit}</button>
   {/if}
   {#each SWATCHES as sw (sw.hex)}
     <button
       type="button"
       class="swatch"
       class:on={value.toUpperCase() === sw.hex}
+      aria-pressed={value.toUpperCase() === sw.hex}
       title={sw.name}
       aria-label={sw.name}
       style="background: {sw.hex}; --ring: {sw.hex}"

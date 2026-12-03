@@ -7,7 +7,8 @@
     onchange,
     gap = 18,
     disabled = false,
-  }: { options: { value: T; label: string }[]; value: T; onchange: (v: T) => void; gap?: number; disabled?: boolean } = $props()
+    label = '',
+  }: { options: { value: T; label: string }[]; value: T; onchange: (v: T) => void; gap?: number; disabled?: boolean; label?: string } = $props()
 
   let nav = $state<HTMLElement | null>(null)
   let els = $state<Record<string, HTMLElement>>({})
@@ -25,9 +26,9 @@
   })
 </script>
 
-<div class="seg" class:disabled style="gap: {gap}px" bind:this={nav} aria-disabled={disabled}>
+<div class="seg" class:disabled style="gap: {gap}px" bind:this={nav} role="group" aria-label={label || undefined} aria-disabled={disabled}>
   {#each options as o (o.value)}
-    <button type="button" class:active={o.value === value} disabled={disabled} bind:this={els[String(o.value)]} onclick={() => !disabled && onchange(o.value)}>{o.label}</button>
+    <button type="button" class:active={o.value === value} aria-pressed={o.value === value} disabled={disabled} bind:this={els[String(o.value)]} onclick={() => !disabled && onchange(o.value)}>{o.label}</button>
   {/each}
   <span class="bar" class:ready={bar.ready} style="left: {bar.left}px; width: {bar.width}px"></span>
 </div>

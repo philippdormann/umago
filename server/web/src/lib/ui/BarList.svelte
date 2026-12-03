@@ -68,7 +68,7 @@
         {/if}
       </div>
       {#if tabs && tab !== undefined && ontab}
-        <Segment options={tabs} value={tab} gap={12} onchange={ontab} />
+        <Segment options={tabs} value={tab} gap={12} label={`${title || 'Breakdown'} dimension`} onchange={ontab} />
       {/if}
     </div>
   {/if}
