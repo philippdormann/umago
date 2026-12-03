@@ -628,10 +628,13 @@
   let propsKeys = $state<EventKey[]>([])
   let propsKey = $state('')
   let propsValues = $state<EventValue[]>([])
+  let propsGrandTotal = $state(0)
+  const propsOther = $derived(Math.max(0, propsGrandTotal - propsValues.reduce((sum, v) => sum + v.count, 0)))
   async function openProps(event: string) {
     propsEvent = event
     propsKey = ''
     propsValues = []
+    propsGrandTotal = 0
     try {
       propsKeys = (await api.eventData(id, event, range || DEFAULT_RANGE, '', rangeOpts)).keys ?? []
     } catch (e: any) {
@@ -641,8 +644,11 @@
   }
   async function openPropValues(key: string) {
     propsKey = key
+    propsGrandTotal = 0
     try {
-      propsValues = (await api.eventData(id, propsEvent, range || DEFAULT_RANGE, key, rangeOpts)).values ?? []
+      const data = await api.eventData(id, propsEvent, range || DEFAULT_RANGE, key, rangeOpts)
+      propsValues = data.values ?? []
+      propsGrandTotal = data.grand_total ?? 0
     } catch (e: any) {
       error = e.message
       propsValues = []
@@ -656,6 +662,7 @@
     propsKeys = []
     propsKey = ''
     propsValues = []
+    propsGrandTotal = 0
     if (dim === 'search') {
       modalRows = termRows
       return
@@ -1282,6 +1289,9 @@
           {:else}
             <p class="muted">No values.</p>
           {/each}
+          {#if propsOther > 0}
+            <div class="prop-row"><span>Other</span><span class="muted">{fmtNum(propsOther)}</span></div>
+          {/if}
         {/if}
       </div>
     {:else if modalRows}

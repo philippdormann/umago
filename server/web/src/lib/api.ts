@@ -457,7 +457,7 @@ export const api = {
   },
   eventData: (id: string, event: string, range: Range, key = '', opts: { from?: string; to?: string } = {}) => {
     const extra = range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : ''
-    return request<{ event: string; key?: string; range: Range; keys?: EventKey[]; values?: EventValue[]; truncated?: boolean }>(
+    return request<{ event: string; key?: string; range: Range; keys?: EventKey[]; values?: EventValue[]; grand_total?: number; truncated?: boolean }>(
       'GET', `/api/v1/sites/${id}/event-data?event=${encodeURIComponent(event)}${key ? `&key=${encodeURIComponent(key)}` : ''}&range=${range}${extra}`,
     )
   },
