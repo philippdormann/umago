@@ -278,6 +278,8 @@ func TestFunnelsVitalsEventData(t *testing.T) {
 		map[string]string{"User-Agent": safariPhone, "X-Forwarded-For": "8.8.8.8"})
 	do(t, h, "POST", "/api/v1/collect", map[string]any{"s": site.ID, "n": "dl", "u": "https://example.com/", "tz": "Europe/London", "x": map[string]any{"fmt": "pdf"}},
 		ua)
+	do(t, h, "POST", "/api/v1/collect", map[string]any{"s": site.ID, "n": "dl", "u": "https://example.com/", "tz": "Europe/London", "x": map[string]any{"fmt": "zip"}},
+		ua)
 	do(t, h, "POST", "/api/v1/collect", map[string]any{"s": site.ID, "n": "vitals", "u": "https://example.com/", "tz": "Europe/London", "lcp": 900.0, "inp": 120.0}, ua)
 	if err := s.Writer.Flush(); err != nil {
 		t.Fatal(err)
@@ -312,7 +314,7 @@ func TestFunnelsVitalsEventData(t *testing.T) {
 		t.Fatalf("event keys: %d %s", rr.Code, rr.Body)
 	}
 	rr = do(t, h, "GET", "/api/v1/sites/"+site.ID+"/event-data?event=dl&key=fmt&range=24h", nil, nil)
-	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"value":"pdf"`) {
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"value":"pdf"`) || !strings.Contains(rr.Body.String(), `"grand_total":2`) {
 		t.Fatalf("event values: %d %s", rr.Code, rr.Body)
 	}
 

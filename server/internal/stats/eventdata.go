@@ -40,27 +40,29 @@ func (s *Store) EventKeys(ctx context.Context, siteID, event string, from, to ti
 	return out, rows.Err()
 }
 
-// EventValues lists the top values of one property key.
-func (s *Store) EventValues(ctx context.Context, siteID, event, key string, from, to time.Time, limit int) ([]ValueCount, error) {
+// EventValues lists the top values of one property key and the total count
+// before the limit, so callers can account for the values left out.
+func (s *Store) EventValues(ctx context.Context, siteID, event, key string, from, to time.Time, limit int) ([]ValueCount, int, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT ed.sval, COUNT(*) FROM event_data ed
+	rows, err := s.db.QueryContext(ctx, `SELECT ed.sval, COUNT(*), COUNT(*) OVER() FROM event_data ed
 		JOIN events e ON e.id = ed.event_id
 		WHERE e.site_id = ? AND e.name = ? AND e.kind = 'event' AND e.ts >= ? AND e.ts < ? AND ed.key = ?
 		GROUP BY ed.sval ORDER BY 2 DESC, 1 ASC LIMIT ?`,
 		siteID, event, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), key, limit)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []ValueCount{}
+	total := 0
 	for rows.Next() {
 		var v ValueCount
-		if err := rows.Scan(&v.Value, &v.Count); err != nil {
-			return nil, err
+		if err := rows.Scan(&v.Value, &v.Count, &total); err != nil {
+			return nil, 0, err
 		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }

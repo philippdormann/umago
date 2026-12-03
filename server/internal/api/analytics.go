@@ -126,12 +126,12 @@ func (s *Server) eventData(w http.ResponseWriter, r *http.Request) {
 		from, truncated = floor, true
 	}
 	if key := q.Get("key"); key != "" {
-		vals, err := s.Stats.EventValues(r.Context(), st.ID, event, key, from, to, 100)
+		vals, total, err := s.Stats.EventValues(r.Context(), st.ID, event, key, from, to, 100)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"event": event, "key": key, "range": rng, "values": vals, "truncated": truncated})
+		writeJSON(w, http.StatusOK, map[string]any{"event": event, "key": key, "range": rng, "values": vals, "grand_total": total, "truncated": truncated})
 		return
 	}
 	keys, err := s.Stats.EventKeys(r.Context(), st.ID, event, from, to)
