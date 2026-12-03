@@ -96,25 +96,33 @@
   </header>
 
   <main id="main" bind:this={main} tabindex="-1" class="body">
-    {#if route.name === 'share'}
-      <Share slug={route.params.slug} />
-    {:else if needsLogin}
-      <Login onsuccess={boot} />
-    {:else if needsLogin === false}
-      {#key router.path}
-        <div in:pageIn class="route">
-          {#if route.name === 'sites'}
-            <Sites />
-          {:else if route.name === 'site'}
-            <Site id={route.params.id} />
-          {:else if route.name === 'settings'}
-            <Settings ontitle={(t) => (title = t || 'Umago')} />
-          {:else}
-            <p class="muted">Nothing here. <a href="/" onclick={link}>Back to websites</a>.</p>
-          {/if}
+    <svelte:boundary>
+      {#if route.name === 'share'}
+        <Share slug={route.params.slug} />
+      {:else if needsLogin}
+        <Login onsuccess={boot} />
+      {:else if needsLogin === false}
+        {#key router.path}
+          <div in:pageIn class="route">
+            {#if route.name === 'sites'}
+              <Sites />
+            {:else if route.name === 'site'}
+              <Site id={route.params.id} />
+            {:else if route.name === 'settings'}
+              <Settings ontitle={(t) => (title = t || 'Umago')} />
+            {:else}
+              <p class="muted">Nothing here. <a href="/" onclick={link}>Back to websites</a>.</p>
+            {/if}
+          </div>
+        {/key}
+      {/if}
+      {#snippet failed()}
+        <div class="route-error" role="alert">
+          <p>This page could not be displayed.</p>
+          <button type="button" onclick={() => window.location.reload()}>Reload</button>
         </div>
-      {/key}
-    {/if}
+      {/snippet}
+    </svelte:boundary>
   </main>
   <ConfirmHost />
   <ToastHost />
@@ -132,6 +140,11 @@
   main.body { display: flex; flex-direction: column; }
   main.body:focus { outline: none; }
   .route { display: flex; flex-direction: column; gap: 36px; }
+  .route-error {
+    display: flex; align-items: center; gap: 16px;
+    padding: 20px; border: 1px solid var(--up-border-control); border-radius: var(--up-radius-control);
+  }
+  .route-error button { font: var(--up-type-ui); }
   .skip-link {
     position: fixed;
     left: 12px;
