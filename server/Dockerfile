@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.28.0
+# syntax=docker/dockerfile:1.29.0
 
 # ---- web: build the Svelte UI ----
 FROM ghcr.io/philippdormann/bun:1.4.4@sha256:88fd80de9f2719f378c01171510ecc5283445e471ce72d8f6dd92a4767ab9127 AS web
