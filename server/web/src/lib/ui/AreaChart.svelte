@@ -84,11 +84,16 @@
       .filter((m) => m.i >= 0),
   )
 
-  function move(e: MouseEvent) {
+  function move(e: PointerEvent) {
     if (!el || n === 0) return
     const r = el.getBoundingClientRect()
     const rel = (e.clientX - r.left) / r.width
     hover = Math.max(0, Math.min(n - 1, Math.round(rel * (n - 1))))
+  }
+  function leave(e: PointerEvent) {
+    // A touch pointer leaves as soon as the finger lifts; keep the last value visible.
+    if (e.pointerType === 'touch') return
+    hover = null
   }
   // The crosshair glides between buckets rather than jumping.
   const glide = new Tween(0, { duration: dur(160), easing: cubicOut })
@@ -105,7 +110,7 @@
 
 <div class="wrap">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="chart" bind:this={el} onmousemove={move} onmouseleave={() => (hover = null)}>
+  <div class="chart" bind:this={el} onpointermove={move} onpointerdown={move} onpointerleave={leave}>
     <svg viewBox="0 0 {width} {H}" width={width} height={H} preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="fill-{uid}" x1="0" y1="0" x2="0" y2="1">
@@ -182,7 +187,7 @@
 <style>
   /* Break out of the content column to the viewport edges, like the reference. */
   .wrap { width: 100vw; max-width: 100vw; margin-left: calc(50% - 50vw); display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-  .chart { position: relative; width: 100%; height: 220px; }
+  .chart { position: relative; width: 100%; height: 220px; touch-action: pan-y; }
   svg { display: block; overflow: visible; }
   .marker { position: absolute; top: 8px; transform: translateX(-50%); pointer-events: none; }
   .tip {
