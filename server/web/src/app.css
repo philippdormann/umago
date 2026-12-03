@@ -12,24 +12,28 @@
   --up-surface-dark: #17181F;
   --up-text: #1A1B25;
   --up-text-secondary: #6B6D7C;
-  --up-text-muted: #767887;
-  --up-text-inactive: #B4B6C2;
-  --up-text-faint: #A9ABB7;
+  /* Text tiers all clear 4.5:1 on --up-bg and --up-accent-tint. Keep the
+     decorative-only shades separate so dimming never drops below AA. */
+  --up-text-muted: #6B6D7C;
+  --up-text-inactive: #6B6D7C;
+  --up-text-faint: #6B6D7C;
   --up-text-on-dark: #FDFDFE;
   --up-text-on-dark-muted: rgba(253, 253, 254, 0.55);
+  --up-text-on-dark-accent: #B79CF2;
   --up-border-hairline: #F0F1F5;
   --up-border-control: #E4E6EE;
+  --up-control-border: #8E90A0;
   --up-divider-on-dark: rgba(253, 253, 254, 0.12);
-  --up-accent: #7C83E8;
-  --up-accent-hover: #5A62D4;
-  --up-accent-line: #8B92EC;
+  --up-accent: #666CBC;
+  --up-accent-hover: #575B9E;
+  --up-accent-line: #7C83E8;
   --up-accent-tint: #EEF0FB;
   --up-operational: #DBDFF8;
-  --up-operational-strong: #A9ADD9;
+  --up-operational-strong: #64689D;
   --up-degraded: #F5B266;
-  --up-degraded-strong: #E0912F;
+  --up-degraded-strong: #8A5A0F;
   --up-outage: #9B7BEA;
-  --up-outage-strong: #8A63E0;
+  --up-outage-strong: #7A52D0;
   --up-outage-on-dark: #B79CF2;
   --up-nodata: #F0F1F5;
   --up-shadow-tooltip: 0 8px 24px rgba(23, 24, 31, 0.25);
@@ -84,8 +88,8 @@
   --accent-foreground: var(--up-text);
   --destructive: var(--up-outage-strong);
   --border: var(--up-border-control);
-  --input: var(--up-border-control);
-  --ring: var(--up-accent-line);
+  --input: var(--up-control-border);
+  --ring: var(--up-accent-hover);
   --chart-1: var(--up-accent);
   --chart-2: var(--up-operational-strong);
   --chart-3: var(--up-degraded-strong);
@@ -98,7 +102,7 @@
   --sidebar-accent: var(--up-accent-tint);
   --sidebar-accent-foreground: var(--up-text);
   --sidebar-border: var(--up-border-control);
-  --sidebar-ring: var(--up-accent-line);
+  --sidebar-ring: var(--up-accent-hover);
 }
 
 /* Dark theme: same hierarchy, inverted ramp. The .dark class is set from
@@ -111,14 +115,17 @@
   --up-surface-dark: #23242D;
   --up-text: #F3F3F7;
   --up-text-secondary: #A9ABB8;
-  --up-text-muted: #7F818F;
-  --up-text-inactive: #62646F;
-  --up-text-faint: #4E5059;
+  --up-text-muted: #9294A1;
+  --up-text-inactive: #8F919E;
+  --up-text-faint: #8F919E;
   --up-border-hairline: #1F2027;
   --up-border-control: #2B2C36;
+  --up-control-border: #646674;
   --up-accent-tint: #23253A;
   --up-operational: #2E3150;
   --up-operational-strong: #8F95E0;
+  --up-degraded-strong: #F5B266;
+  --up-outage-strong: #B79CF2;
   --up-nodata: #1C1D24;
   --up-shadow-tooltip: 0 8px 24px rgba(0, 0, 0, 0.5);
   --up-ring-inset: inset 0 0 0 1px rgba(253, 253, 254, 0.08);
@@ -172,7 +179,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;
@@ -194,9 +201,11 @@ body {
 }
 a { color: var(--up-accent); text-decoration: none; transition: color 120ms ease-out; }
 a:hover { color: var(--up-accent-hover); }
+/* A non-colour cue on hover/focus (WCAG 1.4.1) for links embedded in prose. */
+a:hover, a:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 button { font: inherit; }
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--up-accent-line); outline-offset: 3px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--up-accent-hover); outline-offset: 3px; border-radius: 4px; }
 h1, h2, h3, p { margin: 0; }
 
 .page { width: 100%; min-width: 0; max-width: var(--up-page-max); margin: 0 auto; padding: 40px var(--up-page-pad) 64px; display: flex; flex-direction: column; gap: var(--up-space-6); }

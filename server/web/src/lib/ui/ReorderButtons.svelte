@@ -43,7 +43,7 @@
     line-height: 1;
     color: var(--muted-foreground);
     background: none;
-    border: 1px solid var(--border);
+    border: 1px solid var(--up-control-border);
     border-radius: calc(var(--radius) - 2px);
     padding: 4px 8px;
     cursor: pointer;

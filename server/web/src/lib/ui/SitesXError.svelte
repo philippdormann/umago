@@ -36,7 +36,7 @@
   .actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .retry {
     background: none;
-    border: 1px solid var(--up-border-control);
+    border: 1px solid var(--up-control-border);
     border-radius: var(--up-radius-control);
     padding: 4px 12px;
     cursor: pointer;

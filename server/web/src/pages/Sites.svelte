@@ -282,7 +282,7 @@
   .code-wrap { padding: 0 0 18px 46px; display: flex; flex-direction: column; gap: 8px; }
   .code { background: var(--up-surface-dark); border-radius: var(--up-radius-tooltip); padding: 14px 16px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
   .snippet { font: var(--up-type-code); color: var(--up-text-on-dark); word-break: break-all; }
-  .copy { background: none; border: none; padding: 2px 0; cursor: pointer; font: var(--up-type-small); color: var(--up-operational-strong); flex-shrink: 0; }
+  .copy { background: none; border: none; padding: 2px 0; cursor: pointer; font: var(--up-type-small); color: var(--up-text-on-dark-accent); flex-shrink: 0; }
   .copy:hover { color: var(--up-text-on-dark); }
   .hint { font: var(--up-type-small); font-weight: 500; color: var(--up-text-muted); }
   .mono { font-family: var(--up-font-mono); }

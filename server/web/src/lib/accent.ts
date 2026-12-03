@@ -25,10 +25,16 @@ function contrast(a: [number, number, number], b: [number, number, number]): num
   const lb = luminance(b)
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
 }
-/** Darken (light theme) or lighten (dark theme) until text on the page background reads at 3:1. */
-function readable(c: [number, number, number], bg: [number, number, number], towards: [number, number, number]): [number, number, number] {
+/** Darken (light theme) or lighten (dark theme) until the pair clears the
+ *  WCAG threshold. Text needs 4.5:1; lines and shapes need 3:1 (1.4.11). */
+function readable(
+  c: [number, number, number],
+  bg: [number, number, number],
+  towards: [number, number, number],
+  target = 4.5,
+): [number, number, number] {
   let out = c
-  for (let i = 0; i < 12 && contrast(out, bg) < 3; i++) out = mix(out, towards, 0.12)
+  for (let i = 0; i < 24 && contrast(out, bg) < target; i++) out = mix(out, towards, 0.12)
   return out
 }
 
@@ -58,11 +64,11 @@ export function applyAccent(hex: string) {
   const darkBg: [number, number, number] = [19, 20, 25]
   const dark = document.documentElement.classList.contains('dark')
   const bg = dark ? darkBg : white
-  // Text and controls get a contrast-checked shade; lines, dots and arcs keep the raw hue.
+  // Text and focus rings get a 4.5:1 shade; lines, dots and arcs only need 3:1.
   const text = readable(c, bg, dark ? white : ink)
   root.setProperty('--up-accent', rgbToHex(text))
   root.setProperty('--up-accent-hover', rgbToHex(mix(text, dark ? white : ink, 0.2)))
-  root.setProperty('--up-accent-line', hex)
+  root.setProperty('--up-accent-line', rgbToHex(readable(c, bg, dark ? white : ink, 3)))
   root.setProperty('--up-accent-tint', rgbToHex(dark ? mix(c, darkBg, 0.72) : mix(c, white, 0.78)))
   root.setProperty('--up-operational', rgbToHex(dark ? mix(c, darkBg, 0.55) : mix(c, white, 0.6)))
   root.setProperty('--up-operational-strong', rgbToHex(dark ? mix(c, white, 0.15) : readable(mix(c, white, 0.2), bg, ink)))

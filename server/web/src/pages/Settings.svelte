@@ -913,7 +913,7 @@
   .plain:hover { color: var(--up-ink); }
   .remove { font-size: 16px; color: var(--up-text-faint); line-height: 1; }
   .remove:hover { color: var(--up-degraded-strong); }
-  .row-actions select, .modal-form select { font: var(--up-type-meta); color: var(--up-ink); background: var(--up-bg); border: 1px solid var(--up-border-control); border-radius: var(--up-radius-control); height: 30px; padding: 0 8px; }
+  .row-actions select, .modal-form select { font: var(--up-type-meta); color: var(--up-ink); background: var(--up-bg); border: 1px solid var(--up-control-border); border-radius: var(--up-radius-control); height: 30px; padding: 0 8px; }
   .list-actions { display: flex; padding-top: 6px; }
   .modal-form { display: flex; flex-direction: column; gap: 12px; }
   .modal-form select { height: 34px; }
@@ -925,10 +925,10 @@
   .minted { display: flex; flex-direction: column; gap: 8px; padding: 12px 0 6px; }
   .code { background: var(--up-surface-dark); border-radius: var(--up-radius-tooltip); padding: 12px 14px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
   .snippet { font: var(--up-type-code); color: var(--up-text-on-dark); word-break: break-all; }
-  .copy { background: none; border: none; padding: 2px 0; cursor: pointer; font: var(--up-type-small); color: var(--up-operational-strong); flex-shrink: 0; }
+  .copy { background: none; border: none; padding: 2px 0; cursor: pointer; font: var(--up-type-small); color: var(--up-text-on-dark-accent); flex-shrink: 0; }
   .copy:hover { color: var(--up-text-on-dark); }
   .config { font: var(--up-type-code); color: var(--up-text-secondary); background: var(--up-bg-hover); border-radius: var(--up-radius-control); padding: 10px 12px; margin: 0; overflow-x: auto; }
-  .btn { font: var(--up-type-ui); color: var(--up-ink); background: var(--up-bg); box-shadow: inset 0 0 0 1px var(--up-border-control); border-radius: var(--up-radius-control); height: 34px; padding: 0 16px; display: inline-flex; align-items: center; }
+  .btn { font: var(--up-type-ui); color: var(--up-ink); background: var(--up-bg); box-shadow: inset 0 0 0 1px var(--up-control-border); border-radius: var(--up-radius-control); height: 34px; padding: 0 16px; display: inline-flex; align-items: center; }
   .btn:hover { background: var(--up-bg-hover); color: var(--up-ink); }
   .bad { font: var(--up-type-meta); color: var(--up-degraded-strong); }
   .version { font: var(--up-type-meta); color: var(--up-text-faint); text-align: center; padding: 12px 0 4px; }
