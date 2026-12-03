@@ -69,8 +69,6 @@ open http://localhost:8082
 
 This starts Umago plus a Postgres 19 container; data lives in the `pgdata` volume. Set `POSTGRES_PASSWORD` in the environment (or `.env`) to change the database password from the sample default. The same `UMAGO_DATABASE_URL` shape works against any Postgres you manage yourself.
 
-Upgrading an existing `pgdata` volume from Postgres 18? Major versions cannot share a data directory: dump the old database with `pg_dump`, then restore that dump into a fresh Postgres 19 volume (or use `pg_upgrade`). Do not simply point the new image at the old volume.
-
 ## Quick start (binary)
 
 ```bash
