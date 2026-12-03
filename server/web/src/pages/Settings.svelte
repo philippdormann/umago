@@ -785,7 +785,7 @@
     >
       <Input bind:value={keyName} placeholder="Name, e.g. CI" aria-label="Key name" />
       <select bind:value={keyScopes} aria-label="Key scopes"><option value="read,write">read + write</option><option value="read">read</option></select>
-      {#if error}<p class="bad">{error}</p>{/if}
+      {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={() => (showMintKey = false)}>Cancel</Button>
         <Button type="submit" size="sm">Mint key</Button>
@@ -808,7 +808,7 @@
         <div class="hint">Secret: <code>{totpSecret}</code> <button type="button" class="plain" onclick={() => copy(totpSecret, 'totp-secret')}>{copiedId === 'totp-secret' ? 'Copied' : 'Copy'}</button></div>
       {/if}
       <Input bind:value={totpCode} placeholder="123456" aria-label="Authenticator code" inputmode="numeric" mono />
-      {#if error}<p class="bad">{error}</p>{/if}
+      {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={closeTotpSetup}>Cancel</Button>
         <Button type="submit" size="sm" disabled={!totpCode.trim()}>Confirm</Button>
@@ -830,7 +830,7 @@
       <Input bind:value={newUsername} placeholder="Username" aria-label="New username" />
       <Input bind:value={newPassword} placeholder="Password (8+ chars)" aria-label="New password" type="password" />
       <select bind:value={newRole} aria-label="New role"><option value="viewer">viewer</option><option value="member">member</option><option value="admin">admin</option></select>
-      {#if error}<p class="bad">{error}</p>{/if}
+      {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={() => (showAddUser = false)}>Cancel</Button>
         <Button type="submit" size="sm" disabled={!newUsername.trim() || newPassword.length < 8}>Add user</Button>
@@ -851,7 +851,7 @@
     >
       <Input bind:value={memberUser[mtid]} placeholder="User id" aria-label="User id" mono />
       <select bind:value={memberRole[mtid]} aria-label="Member role"><option value="member">member</option><option value="manager">manager</option><option value="owner">owner</option><option value="viewer">viewer</option></select>
-      {#if error}<p class="bad">{error}</p>{/if}
+      {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={() => (memberModalTid = null)}>Cancel</Button>
         <Button type="submit" size="sm" disabled={!(memberUser[mtid] ?? '').trim()}>Add</Button>
@@ -870,7 +870,7 @@
       }}
     >
       <Input bind:value={teamName} placeholder="Team name" aria-label="Team name" />
-      {#if error}<p class="bad">{error}</p>{/if}
+      {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={() => (showCreateTeam = false)}>Cancel</Button>
         <Button type="submit" size="sm" disabled={!teamName.trim()}>Create team</Button>
@@ -882,9 +882,9 @@
 
 <footer class="version">Umago {status.version === 'dev' ? 'dev' : `v${status.version.replace(/^v/, '')}`} · <a href="https://github.com/philippdormann/umago" target="_blank" rel="noopener" aria-label="Umago GitHub repository (opens in new tab)">GitHub <span aria-hidden="true" class="ext">↗</span></a></footer>
 
-  {#if error}<p class="bad">{error}</p>{/if}
+  {#if error}<p class="bad" role="alert">{error}</p>{/if}
 {:else if error}
-  <p class="bad">{error}</p>
+  <p class="bad" role="alert">{error}</p>
 {/if}
 
 <style>

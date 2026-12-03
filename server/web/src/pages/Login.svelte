@@ -12,6 +12,11 @@
   let error = $state('')
   let busy = $state(false)
 
+  $effect(() => {
+    // The password form is replaced by the code form; move focus with it.
+    if (challenge) document.getElementById('code')?.focus()
+  })
+
   async function submit() {
     busy = true
     error = ''
@@ -56,14 +61,14 @@
         submit()
       }}
     >
-      <Input bind:value={username} placeholder="Username" aria-label="Username" autocomplete="username" required />
+      <Input id="username" bind:value={username} placeholder="Username" aria-label="Username" autocomplete="username" required aria-invalid={!!error} aria-describedby={error ? 'login-error' : undefined} />
       <div class="pw">
-        <Input bind:value={password} placeholder="Password" aria-label="Password" type={showPassword ? 'text' : 'password'} autocomplete="current-password" required />
+        <Input id="password" bind:value={password} placeholder="Password" aria-label="Password" type={showPassword ? 'text' : 'password'} autocomplete="current-password" required aria-invalid={!!error} aria-describedby={error ? 'login-error' : undefined} />
         <button type="button" class="toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onclick={() => (showPassword = !showPassword)}>
           {showPassword ? 'Hide' : 'Show'}
         </button>
       </div>
-      {#if error}<p class="error">{error}</p>{/if}
+      {#if error}<p id="login-error" class="error" role="alert">{error}</p>{/if}
       <Button type="submit" disabled={busy || !username || !password}>{busy ? 'Signing in' : 'Sign in'}</Button>
     </form>
   {:else}
@@ -74,8 +79,8 @@
         verify()
       }}
     >
-      <Input bind:value={code} placeholder="123456" aria-label="Two-factor code" autocomplete="one-time-code" inputmode="numeric" required mono />
-      {#if error}<p class="error">{error}</p>{/if}
+      <Input id="code" bind:value={code} placeholder="123456" aria-label="Two-factor code" autocomplete="one-time-code" inputmode="numeric" required mono aria-invalid={!!error} aria-describedby={error ? 'login-error' : undefined} />
+      {#if error}<p id="login-error" class="error" role="alert">{error}</p>{/if}
       <Button type="submit" disabled={busy || !code.trim()}>{busy ? 'Verifying' : 'Verify'}</Button>
       <button
         type="button"

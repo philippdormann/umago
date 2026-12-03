@@ -743,9 +743,9 @@
   </div>
   {#if range === 'custom'}
     <div class="custom-range">
-      <label>From <input type="date" value={customFrom} max={customTo || undefined} oninput={(e) => (customFrom = e.currentTarget.value)} /></label>
-      <label>To <input type="date" value={customTo} min={customFrom || undefined} oninput={(e) => (customTo = e.currentTarget.value)} /></label>
-      {#if customFrom && customTo && customTo < customFrom}<span class="bad">Ends before it starts</span>{/if}
+      <label>From <input id="range-from" type="date" value={customFrom} max={customTo || undefined} aria-invalid={!!(customFrom && customTo && customTo < customFrom)} aria-describedby={customFrom && customTo && customTo < customFrom ? 'range-error' : undefined} oninput={(e) => (customFrom = e.currentTarget.value)} /></label>
+      <label>To <input id="range-to" type="date" value={customTo} min={customFrom || undefined} aria-invalid={!!(customFrom && customTo && customTo < customFrom)} aria-describedby={customFrom && customTo && customTo < customFrom ? 'range-error' : undefined} oninput={(e) => (customTo = e.currentTarget.value)} /></label>
+      {#if customFrom && customTo && customTo < customFrom}<span id="range-error" class="bad" role="alert">Ends before it starts</span>{/if}
     </div>
   {/if}
 
@@ -807,9 +807,9 @@
         <Button variant="secondary" size="sm" onclick={addShare}>New link</Button>
       </div>
       {#if shares.length > 0}
-        <div class="table slim3">
+        <div class="table slim3" role="table" aria-label="Share links">
           {#each shares as sh (sh.id)}
-            <div class="tr share-row"><span class="mono">{shareURL(sh.slug)}</span><span><button type="button" class="plain" onclick={() => copyShare(sh.slug)}>{copiedShareId === sh.slug ? 'Copied' : 'Copy'}</button></span><span><button type="button" class="plain" onclick={() => removeShare(sh)}>Revoke</button></span><span class="meta" title={sh.created_at}>by {sh.created_by || 'unknown'} · {fmtExact(sh.created_at)} ({fmtAgo(sh.created_at)})</span></div>
+            <div class="tr share-row" role="row"><span role="cell" class="mono">{shareURL(sh.slug)}</span><span role="cell"><button type="button" class="plain" onclick={() => copyShare(sh.slug)}>{copiedShareId === sh.slug ? 'Copied' : 'Copy'}</button></span><span role="cell"><button type="button" class="plain" onclick={() => removeShare(sh)}>Revoke</button></span><span role="cell" class="meta" title={sh.created_at}>by {sh.created_by || 'unknown'} · {fmtExact(sh.created_at)} ({fmtAgo(sh.created_at)})</span></div>
           {/each}
         </div>
       {/if}
@@ -818,9 +818,9 @@
         <Button variant="secondary" size="sm" onclick={() => (showLinkForm = true)}>New link</Button>
       </div>
       {#if links.length > 0}
-        <div class="table slim">
+        <div class="table slim" role="table" aria-label="Short links and pixels">
           {#each links as l (l.id)}
-            <div class="tr link-row"><span class="mono">/{l.kind === 'pixel' ? 'p' : 'l'}/{l.slug}</span><span class="muted">{l.url}</span><span>{fmtNum(l.clicks)} clicks</span><span><button type="button" class="plain" onclick={() => removeLink(l.id)}>Delete</button></span><span class="meta" title={l.created_at}>by {l.created_by || 'unknown'} · {fmtExact(l.created_at)} ({fmtAgo(l.created_at)})</span></div>
+            <div class="tr link-row" role="row"><span role="cell" class="mono">/{l.kind === 'pixel' ? 'p' : 'l'}/{l.slug}</span><span role="cell" class="muted">{l.url}</span><span role="cell">{fmtNum(l.clicks)} clicks</span><span role="cell"><button type="button" class="plain" onclick={() => removeLink(l.id)}>Delete</button></span><span role="cell" class="meta" title={l.created_at}>by {l.created_by || 'unknown'} · {fmtExact(l.created_at)} ({fmtAgo(l.created_at)})</span></div>
           {/each}
         </div>
       {/if}
@@ -837,7 +837,7 @@
             <Input bind:value={linkForm.url} placeholder="https://example.com/landing" aria-label="Target URL" mono />
             <Input bind:value={linkForm.name} placeholder="Name (optional)" aria-label="Link name" />
             <select bind:value={linkForm.kind} aria-label="Link kind"><option value="link">Link</option><option value="pixel">Pixel</option></select>
-            {#if error}<p class="bad">{error}</p>{/if}
+            {#if error}<p class="bad" role="alert">{error}</p>{/if}
             <div class="modal-actions">
               <Button variant="secondary" size="sm" type="button" onclick={() => (showLinkForm = false)}>Cancel</Button>
               <Button size="sm" type="submit" disabled={!linkForm.slug.trim() || !linkForm.url.trim()}>Add</Button>
@@ -1036,7 +1036,7 @@
           </BarList>
           </div>
         {/if}
-        <Realtime minutes={liveData?.minutes ?? Array(30).fill(0)} total={liveData?.total_30m ?? 0} onmore={() => { mapView = 'live'; document.querySelector('.map-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />
+        <Realtime minutes={liveData?.minutes ?? Array(30).fill(0)} total={liveData?.total_30m ?? 0} onmore={() => { mapView = 'live'; document.querySelector('.map-section')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }) }} />
         {#if google?.connected && !hasFilters}
           <BarList title="Search terms" rows={termRows.slice(0, TOP_TERMS)} empty={range === '24h' ? 'Google reports search terms two to three days late' : 'No Google search terms for this range yet'} onmore={more('search')} />
         {/if}
@@ -1146,10 +1146,10 @@
         <div class="head"><h2 class="card-title">Sessions</h2><span class="hint">{sessionsTruncated ? 'Cut to retention' : `${sessions.length} recent visits`}</span></div>
         {#if sessions.length > 0}
           <div class="table-scroll">
-          <div class="table sessions-table">
-            <div class="tr th"><span>Started</span><span>Length</span><span>Pages</span><span>Events</span><span>Path</span><span>Where</span></div>
+          <div class="table sessions-table" role="table" aria-label="Recent sessions">
+            <div class="tr th" role="row"><span role="columnheader">Started</span><span role="columnheader">Length</span><span role="columnheader">Pages</span><span role="columnheader">Events</span><span role="columnheader">Path</span><span role="columnheader">Where</span></div>
             {#each sessions.slice(0, 20) as s (s.visit_id)}
-              <div class="tr"><span class="muted">{new Date(s.started).toLocaleString()}</span><span>{s.duration_secs ? fmtDur(s.duration_secs) : '-'}</span><span>{s.pageviews}</span><span>{s.events}</span><span class="mono">{s.entry}{s.exit !== s.entry ? ' → ' + s.exit : ''}</span><span class="muted">{countryName(s.country)}{s.browser ? ' · ' + s.browser : ''}</span></div>
+              <div class="tr" role="row"><span role="cell" class="muted">{new Date(s.started).toLocaleString()}</span><span role="cell">{s.duration_secs ? fmtDur(s.duration_secs) : '-'}</span><span role="cell">{s.pageviews}</span><span role="cell">{s.events}</span><span role="cell" class="mono">{s.entry}{s.exit !== s.entry ? ' → ' + s.exit : ''}</span><span role="cell" class="muted">{countryName(s.country)}{s.browser ? ' · ' + s.browser : ''}</span></div>
             {/each}
           </div>
           </div>

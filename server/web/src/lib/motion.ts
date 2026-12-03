@@ -4,10 +4,10 @@ import { cubicOut } from 'svelte/easing'
 import { fade, fly, slide } from 'svelte/transition'
 import { flip } from 'svelte/animate'
 
-const reduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
-
-/** Duration in ms, or 0 when the user prefers reduced motion. */
-export const dur = (ms: number) => (reduced ? 0 : ms)
+/** Duration in ms, or 0 when the user prefers reduced motion. Read the
+ *  preference per call so changes made during the session take effect. */
+export const dur = (ms: number) =>
+  typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms
 
 export const pageIn = (node: Element) => fly(node, { y: 6, duration: dur(180), easing: cubicOut })
 export const panel = (node: Element) => slide(node, { duration: dur(200), easing: cubicOut })

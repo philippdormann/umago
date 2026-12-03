@@ -204,6 +204,9 @@ a:hover { color: var(--up-accent-hover); }
 /* A non-colour cue on hover/focus (WCAG 1.4.1) for links embedded in prose. */
 a:hover, a:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 button { font: inherit; }
+/* WCAG 2.2 2.5.8: every button stays at least 24×24, including the many
+   text-only and glyph buttons that otherwise had no padding. */
+button { min-width: 24px; min-height: 24px; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--up-accent-hover); outline-offset: 3px; border-radius: 4px; }
 h1, h2, h3, p { margin: 0; }

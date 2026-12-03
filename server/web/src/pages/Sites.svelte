@@ -262,9 +262,9 @@
         add()
       }}
     >
-      <Input bind:value={newName} placeholder="Name" aria-label="Name" />
-      <Input bind:value={newDomain} placeholder="yourdomain.com" aria-label="Domain" required />
-      {#if error}<p class="bad">{error}</p>{/if}
+      <Input id="site-name" bind:value={newName} placeholder="Name" aria-label="Name" aria-invalid={!!error} aria-describedby={error ? 'site-error' : undefined} />
+      <Input id="site-domain" bind:value={newDomain} placeholder="yourdomain.com" aria-label="Domain" required aria-invalid={!!error} aria-describedby={error ? 'site-error' : undefined} />
+      {#if error}<p id="site-error" class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={() => (showAdd = false)}>Cancel</Button>
         <Button type="submit" size="sm" disabled={adding || !newDomain.trim()}>{adding ? 'Adding…' : 'Add website'}</Button>
