@@ -47,7 +47,7 @@
 </script>
 
 <div class="login">
-  <h2>Sign in</h2>
+  <h1>Sign in</h1>
   {#if !challenge}
     <p class="secondary">Use your Umago account. The first account comes from the server's environment.</p>
     <form
@@ -96,7 +96,7 @@
   .pw :global(input) { padding-right: 56px; width: 100%; }
   .toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 6px 8px; cursor: pointer; font: var(--up-type-small); color: var(--up-text-muted); }
   .toggle:hover { color: var(--up-ink); }
-  h2 { font: var(--up-type-setting); }
+  h1 { font: var(--up-type-setting); }
   p { font: var(--up-type-meta); line-height: 1.5; }
   form { display: flex; flex-direction: column; gap: var(--up-space-3); margin-top: 8px; text-align: left; }
   .error { color: var(--up-degraded-strong); text-align: center; }

@@ -119,6 +119,7 @@
   const live = $derived((sites ?? []).reduce((a, s) => a + (s.live ?? 0), 0))
 </script>
 
+<h1 class="sr-only">Websites</h1>
 {#if sites}
   <div class="summary">
     <span class="dot" style="background: {live > 0 ? 'var(--up-accent)' : 'var(--up-text-faint)'}"></span>

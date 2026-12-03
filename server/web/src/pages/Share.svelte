@@ -83,7 +83,7 @@
 
 {#if stats}
   <div class="title">
-    <span class="name">{name}</span>
+    <h1 class="name">{name}</h1>
     <span class="domain">{domain}</span>
     {#if live > 0}<span class="live"><span class="dot"></span>{live} online</span>{/if}
     <span class="spacer"></span>
@@ -114,12 +114,12 @@
   {/if}
 {:else if missing}
   <div class="missing-card">
-    <div class="missing-title">This link is no longer available</div>
+    <h2 class="missing-title">This link is no longer available</h2>
     <p class="muted">This share link does not exist or was revoked. Ask the site owner for a fresh link.</p>
   </div>
 {:else if failed}
   <div class="missing-card">
-    <div class="missing-title">Could not load this dashboard</div>
+    <h2 class="missing-title">Could not load this dashboard</h2>
     <p class="muted">Check your connection and try again.</p>
     <div class="missing-actions"><Button size="sm" onclick={load}>Retry</Button></div>
   </div>

@@ -13,6 +13,7 @@
   import ToastHost from './lib/ui/ToastHost.svelte'
   import { pageIn } from './lib/motion'
   import { ModeWatcher } from 'mode-watcher'
+  import { tick } from 'svelte'
 
   let authRequired = $state(false)
   let needsLogin = $state<boolean | null>(null)
@@ -57,9 +58,29 @@
     needsLogin = true
   }
   const route = $derived(router.route)
+
+  let main = $state<HTMLElement | null>(null)
+  const ROUTE_TITLES: Record<string, string> = {
+    sites: 'Websites', site: 'Analytics', settings: 'Settings',
+    share: 'Shared dashboard', notfound: 'Not found',
+  }
+  let initialPath = router.path
+  $effect(() => {
+    const path = router.path
+    const name = router.route.name
+    // Site and Share replace this with the site name once it is loaded.
+    if (name !== 'site' && name !== 'share') {
+      document.title = needsLogin ? 'Sign in · Umago' : `${ROUTE_TITLES[name] || 'Umago'} · Umago`
+    }
+    if (path === initialPath) return
+    initialPath = path
+    // Client-side navigation swaps the content under a still-focused link.
+    void tick().then(() => main?.focus({ preventScroll: true }))
+  })
 </script>
 
 <ModeWatcher />
+<a href="#main" class="skip-link" onclick={(e) => { e.preventDefault(); main?.focus() }}>Skip to content</a>
 <div class="page" class:wide={route.name === 'site'}>
   <header>
     <a href="/" onclick={link} class="brand"><Logo {title} crumb={route.name === 'site' ? 'Analytics' : route.name === 'settings' ? 'Settings' : ''} /></a>
@@ -74,25 +95,27 @@
     </div>
   </header>
 
-  {#if route.name === 'share'}
-    <Share slug={route.params.slug} />
-  {:else if needsLogin}
-    <Login onsuccess={boot} />
-  {:else if needsLogin === false}
-    {#key router.path}
-      <div in:pageIn class="body">
-        {#if route.name === 'sites'}
-          <Sites />
-        {:else if route.name === 'site'}
-          <Site id={route.params.id} />
-        {:else if route.name === 'settings'}
-          <Settings ontitle={(t) => (title = t || 'Umago')} />
-        {:else}
-          <p class="muted">Nothing here. <a href="/" onclick={link}>Back to websites</a>.</p>
-        {/if}
-      </div>
-    {/key}
-  {/if}
+  <main id="main" bind:this={main} tabindex="-1" class="body">
+    {#if route.name === 'share'}
+      <Share slug={route.params.slug} />
+    {:else if needsLogin}
+      <Login onsuccess={boot} />
+    {:else if needsLogin === false}
+      {#key router.path}
+        <div in:pageIn class="route">
+          {#if route.name === 'sites'}
+            <Sites />
+          {:else if route.name === 'site'}
+            <Site id={route.params.id} />
+          {:else if route.name === 'settings'}
+            <Settings ontitle={(t) => (title = t || 'Umago')} />
+          {:else}
+            <p class="muted">Nothing here. <a href="/" onclick={link}>Back to websites</a>.</p>
+          {/if}
+        </div>
+      {/key}
+    {/if}
+  </main>
   <ConfirmHost />
   <ToastHost />
 </div>
@@ -106,5 +129,19 @@
   .plain:hover { color: var(--up-ink); }
   .gear { display: inline-flex; color: var(--up-text-muted); }
   .gear:hover { color: var(--up-ink); }
-  .body { display: flex; flex-direction: column; gap: 36px; }
+  main.body { display: flex; flex-direction: column; }
+  main.body:focus { outline: none; }
+  .route { display: flex; flex-direction: column; gap: 36px; }
+  .skip-link {
+    position: fixed;
+    left: 12px;
+    top: -60px;
+    z-index: 200;
+    padding: 10px 14px;
+    border-radius: var(--up-radius-control);
+    background: var(--up-surface-dark);
+    color: var(--up-text-on-dark);
+    font: var(--up-type-ui);
+  }
+  .skip-link:focus { top: 12px; }
 </style>

@@ -60,7 +60,7 @@
   {#if !bare}
     <div class="head">
       <div class="title-wrap">
-        <div class="title">{title}</div>
+        <h2 class="title">{title}</h2>
         {#if onmore}
           <button type="button" class="expand" title="View all" aria-label="View all" onclick={onmore}>
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 1.5h3.5V5M10.5 1.5 6.5 5.5M5 10.5H1.5V7M1.5 10.5l4-4" /></svg>

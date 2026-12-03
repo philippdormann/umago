@@ -732,7 +732,7 @@
 {#if site && stats}
   <div class="title">
     <Icon src={site.has_favicon ? siteIconURL(site.id) : ''} size={22} />
-    <span class="name">{site.name}</span>
+    <h1 class="name">{site.name}</h1>
     <span class="domain">{site.domain}</span>
     {#if live > 0}<span class="live"><span class="dot"></span>{live} online</span>{/if}
     <span class="spacer"></span>
@@ -1105,7 +1105,7 @@
 
       <div class="map-section">
         <div class="head">
-          <div class="card-title">{mapView === 'live' ? 'Live' : 'Visitors by country'}</div>
+          <h2 class="card-title">{mapView === 'live' ? 'Live' : 'Visitors by country'}</h2>
           <div class="map-controls">
             <span class="hint">{mapView === 'live' ? `${liveData?.total ?? live} online` : `${stats.breakdowns.country.length} ${stats.breakdowns.country.length === 1 ? 'country' : 'countries'}`}</span>
             <Segment options={[{ value: 'live', label: 'Live' }, { value: 'range', label: range }]} value={mapView} gap={14} label="Map view" onchange={(v) => (mapView = v)} />
@@ -1126,7 +1126,7 @@
 
       {#if hasVitals && vitals}
         <div class="panel">
-          <div class="head"><div class="card-title">Web vitals</div><span class="hint">Needs data-performance on the snippet</span></div>
+          <div class="head"><h2 class="card-title">Web vitals</h2><span class="hint">Needs data-performance on the snippet</span></div>
           <div class="vitals">
             {#each vitalTiles as [label, st, unit] (label)}
               <div class="vital"><span class="vital-label">{label}</span><b>{st.count ? fmtNum(Math.round(st.p75)) + unit : '-'}</b><span class="hint">p75 · {fmtNum(st.count)} samples</span></div>
@@ -1143,7 +1143,7 @@
       {/if}
 
       <div class="panel">
-        <div class="head"><div class="card-title">Sessions</div><span class="hint">{sessionsTruncated ? 'Cut to retention' : `${sessions.length} recent visits`}</span></div>
+        <div class="head"><h2 class="card-title">Sessions</h2><span class="hint">{sessionsTruncated ? 'Cut to retention' : `${sessions.length} recent visits`}</span></div>
         {#if sessions.length > 0}
           <div class="table-scroll">
           <div class="table sessions-table">
@@ -1159,7 +1159,7 @@
       </div>
 
       <div class="panel">
-        <div class="head"><div class="card-title">Funnels</div><button type="button" class="plain" onclick={() => editFunnel()}>New funnel</button></div>
+        <div class="head"><h2 class="card-title">Funnels</h2><button type="button" class="plain" onclick={() => editFunnel()}>New funnel</button></div>
         {#if funnelForm}
           <Modal title={funnelForm.id ? 'Edit funnel' : 'New funnel'} subtitle="Pages then events, in order." onclose={() => (funnelForm = null)}>
             <div class="modal-form">
@@ -1206,7 +1206,7 @@
 
       <div class="panel">
         <div class="head">
-          <div class="card-title">Journeys</div>
+          <h2 class="card-title">Journeys</h2>
           <span class="hint">{journeys ? `${fmtNum(journeys.visits)} visits${journeysTruncated ? ' · cut to retention' : ''}` : journeysTruncated ? 'Cut to retention' : 'Loading…'}</span>
         </div>
         <div class="journey-controls">

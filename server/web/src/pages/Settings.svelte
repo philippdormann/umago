@@ -434,6 +434,7 @@
 </script>
 
 {#if status && settings}
+  <h1 class="sr-only">Settings</h1>
   <div class="metrics">
     <MetricStat label="Websites" value={String(status.sites)} />
     <MetricStat label="Raw events" value={fmtNum(status.raw_events)} />
@@ -457,7 +458,7 @@
     <Tabs.Content value="general">
       <div class="tab-stack">
 <section class="card">
-    <div class="card-title">Appearance{#if saveState !== 'idle'}<span class="save-state">{saveState === 'saving' ? 'Saving…' : `Saved ${savedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</div>
+    <h2 class="card-title">Appearance{#if saveState !== 'idle'}<span class="save-state">{saveState === 'saving' ? 'Saving…' : `Saved ${savedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</h2>
     <div class="setting">
       <div class="text">
         <div class="label">Accent colour</div>
@@ -475,7 +476,7 @@
   </section>
 
 <section class="card">
-    <div class="card-title">Retention{#if saveState !== 'idle'}<span class="save-state">{saveState === 'saving' ? 'Saving…' : `Saved ${savedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</div>
+    <h2 class="card-title">Retention{#if saveState !== 'idle'}<span class="save-state">{saveState === 'saving' ? 'Saving…' : `Saved ${savedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</h2>
     <div class="setting">
       <div class="text">
         <div class="label">Keep raw events for</div>
@@ -486,7 +487,7 @@
   </section>
 
 <section class="card">
-    <div class="card-title">Data</div>
+    <h2 class="card-title">Data</h2>
     <div class="setting">
       <div class="text">
         <div class="label">Export</div>
@@ -506,7 +507,7 @@
 
     <Tabs.Content value="access">
 <section class="card">
-    <div class="card-title">Access</div>
+    <h2 class="card-title">Access</h2>
     <div class="setting">
       <div class="text">
         <div class="label">Two-factor authentication</div>
@@ -537,7 +538,7 @@
 
     <Tabs.Content value="tokens">
 <section class="card">
-    <div class="card-title">MCP{#if saveState !== 'idle'}<span class="save-state">{saveState === 'saving' ? 'Saving…' : `Saved ${savedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</div>
+    <h2 class="card-title">MCP{#if saveState !== 'idle'}<span class="save-state">{saveState === 'saving' ? 'Saving…' : `Saved ${savedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</h2>
     <div class="setting">
       <div class="text">
         <div class="label">MCP endpoint</div>
@@ -579,7 +580,7 @@
     {#if isAdmin}
       <Tabs.Content value="keys">
 <section class="card">
-      <div class="card-title">API keys</div>
+      <h2 class="card-title">API keys</h2>
       <div class="tokens" style="padding-top: 0">
         <div class="hint">Full access, unlike the read-only MCP tokens above. Each secret is shown once; rotate replaces it in place.</div>
         {#if mintedKey}
@@ -613,7 +614,7 @@
 
       <Tabs.Content value="users">
 <section class="card">
-      <div class="card-title">Users</div>
+      <h2 class="card-title">Users</h2>
       <div class="hint">Admins manage everything, members manage sites, viewers only read. The env account is bootstrapped as an admin.</div>
       {#each users as u (u.id)}
         <div class="row">
@@ -639,7 +640,7 @@
 
       <Tabs.Content value="teams">
 <section class="card">
-      <div class="card-title">Teams</div>
+      <h2 class="card-title">Teams</h2>
       <div class="hint">Pin a site to a team in its settings and only that team's members see it. Unpinned sites stay visible to everyone signed in.</div>
       {#each teams as t (t.id)}
         <div class="team">
@@ -677,7 +678,7 @@
 
       <Tabs.Content value="location">
 <section class="card">
-      <div class="card-title">Location{#if geoSaveState !== 'idle'}<span class="save-state">{geoSaveState === 'saving' ? 'Saving…' : `Saved ${geoSavedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</div>
+      <h2 class="card-title">Location{#if geoSaveState !== 'idle'}<span class="save-state">{geoSaveState === 'saving' ? 'Saving…' : `Saved ${geoSavedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</h2>
       {#if geoip}
         <div class="setting">
           <div class="text">
