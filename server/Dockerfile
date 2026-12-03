@@ -20,7 +20,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/philippdorman
 
 # ---- runtime: binary + CA certificates only ----
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 1000 umago && mkdir -p /data && chown umago:umago /data
+RUN apk add --no-cache ca-certificates tzdata && apk upgrade --no-cache && adduser -D -u 1000 umago && mkdir -p /data && chown umago:umago /data
 COPY --from=build /umago /usr/local/bin/umago
 USER umago
 VOLUME ["/data"]
