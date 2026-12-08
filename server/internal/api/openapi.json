@@ -218,6 +218,27 @@
         "responses": { "204": { "description": "deleted" } }
       }
     },
+    "/api/v1/sites/{id}/mail-report": {
+      "get": {
+        "tags": ["sites"],
+        "summary": "Get a site's email report settings",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
+        "responses": {
+          "200": { "description": "schedule, recipients and last sends", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailReport" } } } } ,
+          "404": { "description": "not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      },
+      "patch": {
+        "tags": ["sites"],
+        "summary": "Set a site's email report schedule and recipients",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailReportPatch" } } } },
+        "responses": {
+          "200": { "description": "updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailReport" } } } } ,
+          "422": { "description": "invalid", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
     "/api/v1/sites/{id}/stats": {
       "get": {
         "tags": ["analytics"],
@@ -887,6 +908,8 @@
         }
       },
       "SitePatch": { "type": "object", "properties": { "name": { "type": "string" }, "domain": { "type": "string" }, "home_country": { "type": "string" }, "accent": { "type": "string" }, "default_range": { "type": "string" }, "owner_team_id": { "type": "string" } } },
+      "MailReport": { "type": "object", "properties": { "schedule": { "type": "string", "enum": ["", "weekly", "monthly", "both"] }, "recipients": { "type": "string" }, "smtp_configured": { "type": "boolean" }, "timezone": { "type": "string" }, "last_sent": { "type": "object", "additionalProperties": { "type": "string" } } } },
+      "MailReportPatch": { "type": "object", "properties": { "schedule": { "type": "string", "enum": ["off", "weekly", "monthly", "both"] }, "recipients": { "type": "string" } } },
       "FunnelStep": { "type": "object", "required": ["type", "value"], "properties": { "type": { "type": "string", "enum": ["page", "event"] }, "value": { "type": "string" } } },
       "Funnel": { "type": "object", "properties": { "id": { "type": "string" }, "site_id": { "type": "string" }, "name": { "type": "string" }, "steps": { "type": "array", "items": { "$ref": "#/components/schemas/FunnelStep" } }, "created_at": { "type": "string" }, "updated_at": { "type": "string" } } },
       "JourneyReport": { "type": "object", "properties": { "steps": { "type": "integer" }, "visits": { "type": "integer" }, "paths": { "type": "array", "items": { "type": "object", "properties": { "pages": { "type": "array", "items": { "type": "string" } }, "visits": { "type": "integer" }, "rate": { "type": "number" } } } }, "step_pages": { "type": "array", "items": { "type": "array", "items": { "type": "object", "properties": { "page": { "type": "string" }, "visits": { "type": "integer" } } } } }, "transitions": { "type": "array", "items": { "type": "object", "properties": { "step": { "type": "integer" }, "from": { "type": "string" }, "to": { "type": "string" }, "visits": { "type": "integer" } } } }, "truncated": { "type": "boolean" } } },

@@ -105,6 +105,51 @@ func TestLoadTrustProxyInvalid(t *testing.T) {
 	}
 }
 
+func TestLoadMailReports(t *testing.T) {
+	clearUmagoEnv(t)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTPPort != 587 || cfg.SMTPTLS != "starttls" || cfg.ReportTimezone != "UTC" {
+		t.Fatalf("defaults: port=%d tls=%q tz=%q", cfg.SMTPPort, cfg.SMTPTLS, cfg.ReportTimezone)
+	}
+	if cfg.SMTPHost != "" || cfg.SMTPFrom != "" {
+		t.Fatal("SMTP should be unset by default")
+	}
+
+	t.Setenv("UMAGO_SMTP_HOST", "smtp.example.com")
+	t.Setenv("UMAGO_SMTP_PORT", "465")
+	t.Setenv("UMAGO_SMTP_USER", "reports@example.com")
+	t.Setenv("UMAGO_SMTP_PASSWORD", "secret")
+	t.Setenv("UMAGO_SMTP_FROM", "umago@example.com")
+	t.Setenv("UMAGO_SMTP_TLS", " TLS ")
+	t.Setenv("UMAGO_REPORT_TIMEZONE", "Europe/Berlin")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTPHost != "smtp.example.com" || cfg.SMTPPort != 465 || cfg.SMTPUser != "reports@example.com" ||
+		cfg.SMTPPassword != "secret" || cfg.SMTPFrom != "umago@example.com" || cfg.SMTPTLS != "tls" ||
+		cfg.ReportTimezone != "Europe/Berlin" {
+		t.Fatalf("loaded: %+v", cfg)
+	}
+
+	for _, tc := range []struct{ key, value string }{
+		{"UMAGO_SMTP_PORT", "nope"},
+		{"UMAGO_SMTP_TLS", "ssl"},
+		{"UMAGO_REPORT_TIMEZONE", "Mars/Olympus"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("%s=%q should be rejected", tc.key, tc.value)
+			}
+		})
+	}
+}
+
 func TestEnvBool(t *testing.T) {
 	t.Setenv("UMAGO_TEST_BOOL", "")
 	if b, err := envBool("UMAGO_TEST_BOOL", true); err != nil || !b {

@@ -162,8 +162,17 @@ The gear in the header opens `/settings`:
 - **Users** (admins): accounts with admin/member/viewer roles. The environment login is bootstrapped as the first admin.
 - **Teams** (admins): groups whose members share pinned sites; unpinned sites stay visible to everyone signed in. Assign a site to a team from its settings.
 - **Retention**: 2 to 90 days for raw events, unless `UMAGO_RETENTION_DAYS` pins it.
+- **Email reports** (per site): schedule (off, weekly, monthly or both) and recipients; see [Email reports](#email-reports).
 - **Location** (admins): optional GeoIP detail (`off`/`country`/`city`), database source (DB-IP Lite or MaxMind GeoLite2 with key), refresh-now, `.mmdb` upload, and stored-database status, plus a status line spelling out whether lookups are actually active. The Overview metrics show the effective mode and the stored size.
 - **Data**: export download, events written since start, and the dropped count if the queue ever overflowed.
+
+## Email reports
+
+A site can receive a **weekly** summary on Monday (covering the previous Monday to Sunday) or a **monthly** summary on the 1st (covering the previous calendar month), or both. Pick the schedule and a comma-separated list of recipients in that site's **Settings → Email reports**; the period and due day follow `UMAGO_REPORT_TIMEZONE` (UTC by default).
+
+Delivery goes straight to the SMTP relay configured with `UMAGO_SMTP_*`; there is no external mail service. Each message has an HTML body and a plain-text alternative, both carrying the site's visitors, page views, visits, bounce rate, average visit duration and its top pages and sources for the period. A site with no traffic in the period is skipped, and each site/period is sent at most once even if the minute tick runs repeatedly — the last-sent marker is written only after a successful send, so a failed attempt is retried on the next tick. Rollups are stored per UTC day, so in a non-UTC report zone the window's edge days can differ by a few hours.
+
+Reports run on the same minute tick as rollup rebuilds. `UMAGO_SMTP_TLS=none` only works with a local relay (credentials are not sent over an unencrypted connection); use `starttls` or `tls` for a remote server.
 
 ## Access
 
@@ -236,6 +245,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | GET/POST | `/api/v1/sites/:id/links` | admin | List / create `{slug, url, name?, kind?}` short links and pixels |
 | DELETE | `/api/v1/sites/:id/links/:linkID` | admin | Delete a link |
 | GET/POST | `/api/v1/sites/:id/shares` | admin | List / mint public share links |
+| GET/PATCH | `/api/v1/sites/:id/mail-report` | admin | Read / set `{schedule, recipients}` for the site's email reports (`off`, `weekly`, `monthly`, `both`) |
 | DELETE | `/api/v1/sites/:id/shares/:sid` | admin | Revoke a share link |
 | GET | `/api/v1/sites/:id/live` | admin | Last 5 minutes by country and top live pages, per-minute visitors for the last 30 minutes |
 | GET | `/api/v1/sites/:id/favicon` | admin | The stored site icon |
@@ -302,6 +312,13 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_GEOIP_MODE` | `off` | Pins location detail to `off`, `country` or `city`; overrides Settings |
 | `UMAGO_GEOIP_SOURCE` | `dbip` | Pins the vendor to `dbip` or `maxmind`; overrides Settings |
 | `UMAGO_MAXMIND_LICENSE_KEY` | | GeoLite2 license key; wins over the stored key |
+| `UMAGO_SMTP_HOST` | | SMTP relay for [email reports](#email-reports). Host and from must both be set; unset disables delivery |
+| `UMAGO_SMTP_PORT` | `587` | SMTP relay port |
+| `UMAGO_SMTP_USER` | | SMTP login; leave blank for an open relay |
+| `UMAGO_SMTP_PASSWORD` | | SMTP password |
+| `UMAGO_SMTP_FROM` | | From address on report emails |
+| `UMAGO_SMTP_TLS` | `starttls` | `none` (trusted local relay only), `starttls` or `tls` (implicit TLS) |
+| `UMAGO_REPORT_TIMEZONE` | `UTC` | IANA zone that decides when weekly (Monday) and monthly (1st) reports are due and bounds their periods |
 
 Umago reads the client IP from `X-Forwarded-For` (or `X-Real-IP`), which Traefik and most proxies set, unless `UMAGO_TRUST_PROXY=false`. The IP is only ever hashed.
 

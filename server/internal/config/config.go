@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config is the full server configuration.
@@ -78,6 +79,19 @@ type Config struct {
 	GeoIPSourceSet bool
 	// MaxMindKey is the GeoLite2 license key; it wins over the stored key.
 	MaxMindKey string
+
+	// SMTP settings deliver scheduled site reports. Host and From must both
+	// be set; without them no mail is sent even if a site has a schedule.
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUser     string
+	SMTPPassword string
+	SMTPFrom     string
+	// SMTPTLS is none, starttls (the default) or tls (implicit TLS).
+	SMTPTLS string
+	// ReportTimezone is the IANA location that decides when weekly (Monday)
+	// and monthly (1st) reports are due and bounds their periods.
+	ReportTimezone string
 }
 
 // Load reads configuration from the environment, applying defaults.
@@ -97,6 +111,13 @@ func Load() (Config, error) {
 		GoogleClientSecret: strings.TrimSpace(env("UMAGO_GOOGLE_CLIENT_SECRET", "")),
 		EncryptionKey:      strings.TrimSpace(env("UMAGO_ENCRYPTION_KEY", "")),
 		ScriptNames:        []string{"umago.js"},
+		SMTPHost:           strings.TrimSpace(env("UMAGO_SMTP_HOST", "")),
+		SMTPPort:           587,
+		SMTPUser:           strings.TrimSpace(env("UMAGO_SMTP_USER", "")),
+		SMTPPassword:       env("UMAGO_SMTP_PASSWORD", ""),
+		SMTPFrom:           strings.TrimSpace(env("UMAGO_SMTP_FROM", "")),
+		SMTPTLS:            "starttls",
+		ReportTimezone:     "UTC",
 	}
 	if v := os.Getenv("UMAGO_PORT"); v != "" {
 		p, err := strconv.Atoi(v)
@@ -172,6 +193,25 @@ func Load() (Config, error) {
 		c.GeoIPSource, c.GeoIPSourceSet = v, true
 	}
 	c.MaxMindKey = strings.TrimSpace(os.Getenv("UMAGO_MAXMIND_LICENSE_KEY"))
+	if v := strings.TrimSpace(os.Getenv("UMAGO_SMTP_PORT")); v != "" {
+		p, err := strconv.Atoi(v)
+		if err != nil || p <= 0 || p > 65535 {
+			return c, fmt.Errorf("UMAGO_SMTP_PORT must be a port number, got %q", v)
+		}
+		c.SMTPPort = p
+	}
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("UMAGO_SMTP_TLS"))); v != "" {
+		if v != "none" && v != "starttls" && v != "tls" {
+			return c, fmt.Errorf("UMAGO_SMTP_TLS must be none, starttls or tls, got %q", v)
+		}
+		c.SMTPTLS = v
+	}
+	if v := strings.TrimSpace(os.Getenv("UMAGO_REPORT_TIMEZONE")); v != "" {
+		if _, err := time.LoadLocation(v); err != nil {
+			return c, fmt.Errorf("UMAGO_REPORT_TIMEZONE must be an IANA time zone, got %q: %w", v, err)
+		}
+		c.ReportTimezone = v
+	}
 	return c, nil
 }
 

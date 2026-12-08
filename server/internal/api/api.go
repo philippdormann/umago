@@ -28,6 +28,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/geoip"
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/links"
+	"github.com/philippdormann/umago/server/internal/mail"
 	"github.com/philippdormann/umago/server/internal/mcp"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
@@ -79,6 +80,8 @@ type Server struct {
 	Google *searchconsole.Service
 	// Polar links sites to a Polar organisation for revenue.
 	Polar *polar.Service
+	// Mail stores per-site report settings and renders scheduled reports.
+	Mail *mail.Store
 	// Retention defaults and whether the environment pins them.
 	RetentionDays    int
 	RetentionFromEnv bool
@@ -195,6 +198,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/google/sync", s.adminAuth(s.googleSync))
 	mux.Handle("GET /api/v1/sites/{id}/search-terms", s.adminAuth(s.searchTerms))
 	mux.HandleFunc("GET "+googleCallbackPath, s.googleCallback)
+	mux.Handle("GET /api/v1/sites/{id}/mail-report", s.adminAuth(s.getMailReport))
+	mux.Handle("PATCH /api/v1/sites/{id}/mail-report", s.adminAuth(s.updateMailReport))
 	mux.Handle("GET /api/v1/sites/{id}/polar", s.adminAuth(s.polarGet))
 	mux.Handle("PUT /api/v1/sites/{id}/polar", s.adminAuth(s.polarConnect))
 	mux.Handle("DELETE /api/v1/sites/{id}/polar", s.adminAuth(s.polarDisconnect))
@@ -1134,7 +1139,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "reconnect", err.Error())
 	case strings.HasPrefix(err.Error(), "google returned"):
 		writeError(w, http.StatusBadGateway, "google", err.Error())
-	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, users.ErrInvalid):
+	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, users.ErrInvalid), errors.Is(err, mail.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	default:
 		s.Log.Error("http.error", "error", err.Error())

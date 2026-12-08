@@ -1,6 +1,6 @@
 <script lang="ts">
   // Per-site dashboard: metrics, chart, breakdowns, world map, settings.
-  import { api, DEFAULT_RANGE, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
+  import { api, DEFAULT_RANGE, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
   import { setAccentOverride } from '../lib/accent'
   import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
   import { pageIn, panel } from '../lib/motion'
@@ -98,6 +98,22 @@
       shares = []
     }
   }
+  let mailReport = $state<MailReport | null>(null)
+  async function loadMailReport() {
+    try {
+      mailReport = await api.mailReport(id)
+    } catch {
+      mailReport = null
+    }
+  }
+  async function saveMailReport(patch: { schedule?: string; recipients?: string }) {
+    try {
+      mailReport = await api.updateMailReport(id, patch)
+      error = ''
+    } catch (e: any) {
+      error = e.message
+    }
+  }
   async function loadTeams() {
     try {
       teams = (await api.teams()).teams
@@ -108,6 +124,7 @@
   $effect(() => {
     loadShares()
     loadTeams()
+    loadMailReport()
   })
   async function addShare() {
     try {
@@ -811,6 +828,48 @@
         <div class="text"><div class="label">Favicon</div><div class="hint">Fetched from your site by Umago, never from a third party</div></div>
         <Button variant="secondary" size="sm" onclick={() => api.refreshFavicon(id).then((s) => (site = { ...site!, ...s }))}>Refresh</Button>
       </div>
+      <div class="setting">
+        <div class="text">
+          <div class="label">Email reports</div>
+          <div class="hint">
+            {#if mailReport?.smtp_configured}
+              Weekly runs on Monday, monthly on the 1st ({mailReport.timezone}). Sites with no traffic in the period are skipped.
+            {:else}
+              Set UMAGO_SMTP_HOST and UMAGO_SMTP_FROM to enable delivery.
+            {/if}
+          </div>
+        </div>
+        <div class="ctl">
+          <select class="team-select" aria-label="Report schedule" value={mailReport?.schedule ?? ''} onchange={(e) => saveMailReport({ schedule: e.currentTarget.value })}>
+            <option value="">Off</option>
+            <option value="weekly">Weekly (Monday)</option>
+            <option value="monthly">Monthly (1st)</option>
+            <option value="both">Weekly and monthly</option>
+          </select>
+        </div>
+      </div>
+      {#if mailReport && mailReport.schedule !== ''}
+        <div class="setting">
+          <div class="text"><div class="label">Report recipients</div><div class="hint">Comma-separated addresses, delivered by your own SMTP relay.</div></div>
+          <div class="ctl">
+            <Input
+              value={mailReport.recipients}
+              placeholder="you@example.com"
+              aria-label="Report recipients"
+              oninput={(e) => (mailReport = { ...mailReport!, recipients: e.currentTarget.value })}
+              onblur={() => saveMailReport({ recipients: mailReport!.recipients })}
+            />
+          </div>
+        </div>
+      {/if}
+      {#if mailReport && Object.keys(mailReport.last_sent).length > 0}
+        <div class="setting">
+          <div class="text">
+            <div class="label">Last reports sent</div>
+            <div class="hint">{Object.entries(mailReport.last_sent).map(([key, at]) => `${key}: ${fmtAgo(at)}`).join(' · ')}</div>
+          </div>
+        </div>
+      {/if}
       {#if meRole === 'admin' && teams.length > 0}
         <div class="setting">
           <div class="text"><div class="label">Team</div><div class="hint">Pin this site so only that team's members see it. Unpinned sites stay visible to everyone signed in.</div></div>

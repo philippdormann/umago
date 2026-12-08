@@ -133,6 +133,16 @@ export interface Site {
   live: number
 }
 
+export interface MailReport {
+  /** off ('') | weekly | monthly | both. */
+  schedule: string
+  /** Comma-separated recipients. */
+  recipients: string
+  smtp_configured: boolean
+  timezone: string
+  last_sent: Record<string, string>
+}
+
 export interface AuthState {
   auth_required: boolean
   authenticated: boolean
@@ -553,6 +563,8 @@ export const api = {
   googleDisconnect: (id: string) => request<void>('DELETE', `/api/v1/sites/${id}/google`),
   googleSync: (id: string) => request<{ status: GoogleStatus; redirect_uri: string }>('POST', `/api/v1/sites/${id}/google/sync`),
   searchTerms: (id: string, range: Range) => request<{ range: Range; rows: SearchTerm[] }>('GET', `/api/v1/sites/${id}/search-terms?range=${range}&limit=500`),
+  mailReport: (id: string) => request<MailReport>('GET', `/api/v1/sites/${id}/mail-report`),
+  updateMailReport: (id: string, patch: { schedule?: string; recipients?: string }) => request<MailReport>('PATCH', `/api/v1/sites/${id}/mail-report`, patch),
 }
 
 export const polarApi = {

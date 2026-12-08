@@ -25,6 +25,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/ids"
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/links"
+	"github.com/philippdormann/umago/server/internal/mail"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
@@ -116,8 +117,22 @@ func run() error {
 		}
 		return st.Domain
 	}
+	reportLoc, err := time.LoadLocation(cfg.ReportTimezone)
+	if err != nil {
+		return fmt.Errorf("UMAGO_REPORT_TIMEZONE: %w", err)
+	}
+	var mailSender mail.Sender
+	if cfg.SMTPHost != "" && cfg.SMTPFrom != "" {
+		mailSender = &mail.SMTP{Config: mail.Config{
+			Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
+			Password: cfg.SMTPPassword, From: cfg.SMTPFrom, TLSMode: cfg.SMTPTLS,
+		}}
+		log.Info("mail.enabled", "host", cfg.SMTPHost, "tls", cfg.SMTPTLS)
+	}
+	mailStore := mail.New(db, mail.Config{Host: cfg.SMTPHost, From: cfg.SMTPFrom, Location: reportLoc, Log: log}, mailSender)
+
 	srv := &api.Server{
-		DB: db, Log: log, Sites: siteStore, Settings: st, Writer: writer, Stats: stats.New(db),
+		DB: db, Log: log, Sites: siteStore, Settings: st, Writer: writer, Stats: stats.New(db), Mail: mailStore,
 		Favicons: fetcher, Admin: admin, Web: web.Handler(), TrustProxy: cfg.TrustProxy, MCPToken: cfg.MCPToken,
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db),
 		GeoIP: geoip.New(db, log),
@@ -136,7 +151,7 @@ func run() error {
 	writer.Enrich = srv.EnrichBatch
 	writer.Start(ctx)
 
-	go maintenance(ctx, log, db, siteStore, st, fetcher, cfg)
+	go maintenance(ctx, log, db, siteStore, st, fetcher, cfg, mailStore)
 	go searchConsoleSync(ctx, google)
 	go polarSync(ctx, polarSvc)
 
@@ -172,7 +187,7 @@ func run() error {
 
 // maintenance rolls up every minute, prunes raw events hourly and refreshes
 // site favicons weekly.
-func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *sites.Store, st *settings.Store, fetcher *favicons.Fetcher, cfg config.Config) {
+func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *sites.Store, st *settings.Store, fetcher *favicons.Fetcher, cfg config.Config, mailStore *mail.Store) {
 	roll := func() {
 		if err := rollup.Run(ctx, db, log, time.Now()); err != nil && ctx.Err() == nil {
 			log.Error("rollup.failed", "error", err.Error())
@@ -219,6 +234,7 @@ func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *si
 	}
 	roll()
 	prune()
+	mailTick(ctx, log, mailStore)
 	rt := time.NewTicker(time.Minute)
 	pt := time.NewTicker(time.Hour)
 	defer rt.Stop()
@@ -229,9 +245,25 @@ func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *si
 			return
 		case <-rt.C:
 			roll()
+			mailTick(ctx, log, mailStore)
 		case <-pt.C:
 			prune()
 		}
+	}
+}
+
+// mailTick sends the reports due at this minute. Only sites with a saved
+// schedule and data in the finished period produce mail.
+func mailTick(ctx context.Context, log *slog.Logger, svc *mail.Store) {
+	res, err := svc.RunOnce(ctx, time.Now())
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Error("mail.reports_failed", "error", err.Error())
+		}
+		return
+	}
+	if res.Sent > 0 {
+		log.Info("mail.reports_sent", "sent", res.Sent, "skipped", res.Skipped, "failed", res.Failed)
 	}
 }
 
