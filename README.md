@@ -187,7 +187,7 @@ Umago speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `/
 
 Ranges are `24h`, `48h`, `7d`, `30d`, `90d`, `180d`; words like `week` and `month` are accepted. Custom date windows work through the dashboard and API (`range=custom&from=…&to=…`). Sites resolve by id, name, domain or a fuzzy match. `filters` is a map of dimension to key, such as `{"ref": "google.com", "country": "GB"}`; filtered answers come from raw events and say so when the range was cut to the retention window. The server instructions explain how revenue attribution is collected and why the unattributed bucket exists, so the agent does not mistake pre-attribution orders for direct sales.
 
-Mint a token in **Settings → MCP** (or set `UMAGO_MCP_TOKEN`) and use it as a bearer token. The admin login works there too. Turning the endpoint off in Settings returns `404 mcp_disabled` to everyone.
+Mint a token in **Settings → MCP** (or set `UMAGO_MCP_TOKEN`, at least 16 characters) and use it as a bearer token. The admin login works there too. Turning the endpoint off in Settings returns `404 mcp_disabled` to everyone. Access is rate limited per client IP (300 requests a minute, and 10 failed logins a minute) and every request is logged with the credential kind that was used (`env_token`, `mcp_token` or `admin`), so the MCP endpoint shows up in your server logs like any other audited access.
 
 ```bash
 claude mcp add --transport http umago https://umago.example.com/mcp --header "Authorization: Bearer umago_tok_…"

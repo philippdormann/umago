@@ -287,32 +287,62 @@ func bearer(r *http.Request) string {
 	return ""
 }
 
+// MCP access limits per client IP and minute. Failed logins are limited
+// separately from requests: guessing is capped, while a client holding a
+// valid credential is never locked out by its neighbours behind the same IP.
+const (
+	mcpRequestsPerMinute     = 300
+	mcpAuthFailuresPerMinute = 10
+)
+
 // mcpAuth accepts the configured UMAGO_MCP_TOKEN as a bearer token, or an
-// admin session / HTTP Basic login (or nothing when admin auth is off).
+// admin session / HTTP Basic login (or nothing when admin auth is off). Every
+// access is audited with the credential kind that was used.
 func (s *Server) mcpAuth(next http.Handler) http.Handler {
+	requests := newRateLimiter(mcpRequestsPerMinute, time.Minute, s.Now)
+	failures := newRateLimiter(mcpAuthFailuresPerMinute, time.Minute, s.Now)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remote := s.clientIP(r)
+		if !requests.allow(remote) {
+			s.Log.Warn("mcp.rate_limited", "remote", remote, "scope", "requests")
+			w.Header().Set("Retry-After", "60")
+			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many MCP requests, retry in a minute")
+			return
+		}
 		if g, err := s.Settings.General(r.Context(), s.RetentionDays, s.RetentionFromEnv); err == nil && !g.MCPEnabled {
 			writeError(w, http.StatusNotFound, "mcp_disabled", "the MCP endpoint is turned off in Settings")
 			return
 		}
-		if tok := bearer(r); tok != "" {
-			if s.MCPToken != "" && auth.Equal(auth.Hash(tok), auth.Hash(s.MCPToken)) {
-				next.ServeHTTP(w, r)
+		deny := func(reason, msg string) {
+			if !failures.allow(remote) {
+				s.Log.Warn("mcp.rate_limited", "remote", remote, "scope", "auth_failures")
+				w.Header().Set("Retry-After", "60")
+				writeError(w, http.StatusTooManyRequests, "rate_limited", "too many failed MCP logins, retry in a minute")
 				return
 			}
-			if s.Tokens != nil {
+			s.Log.Warn("mcp.auth_failed", "remote", remote, "reason", reason)
+			writeError(w, http.StatusUnauthorized, "unauthorized", msg)
+		}
+		credential := ""
+		if tok := bearer(r); tok != "" {
+			if s.MCPToken != "" && auth.Equal(auth.Hash(tok), auth.Hash(s.MCPToken)) {
+				credential = "env_token"
+			} else if s.Tokens != nil {
 				if _, ok := s.Tokens.Authenticate(r.Context(), tok); ok {
-					next.ServeHTTP(w, r)
-					return
+					credential = "mcp_token"
 				}
 			}
-			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid MCP token")
+			if credential == "" {
+				deny("invalid_token", "invalid MCP token")
+				return
+			}
+		} else if s.Admin.Authorized(r) {
+			credential = "admin"
+		} else {
+			deny("missing_credentials", "an MCP token (UMAGO_MCP_TOKEN) or admin login is required: Authorization: Bearer ...")
 			return
 		}
-		if !s.Admin.Authorized(r) {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "an MCP token (UMAGO_MCP_TOKEN) or admin login is required: Authorization: Bearer ...")
-			return
-		}
+		s.Log.Info("mcp.access", "remote", remote, "credential", credential, "method", r.Method)
 		next.ServeHTTP(w, r)
 	})
 }
