@@ -28,6 +28,10 @@ type Config struct {
 	// Admin login for the dashboard and admin API. Both must be set to enable it.
 	AdminUser     string
 	AdminPassword string
+	// SecureCookies pins the Secure attribute of the admin session cookie.
+	// When unset the cookie follows the request (TLS or X-Forwarded-Proto).
+	SecureCookies    bool
+	SecureCookiesSet bool
 
 	// MCPToken, when set, is a bearer token that grants read-only access to
 	// the MCP endpoint (/mcp). The admin login works there too.
@@ -99,6 +103,13 @@ func Load() (Config, error) {
 	}
 	if c.MCPToken != "" && len(c.MCPToken) < 16 {
 		return c, fmt.Errorf("UMAGO_MCP_TOKEN must be at least 16 characters")
+	}
+	if v := strings.TrimSpace(os.Getenv("UMAGO_SECURE_COOKIES")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return c, fmt.Errorf("UMAGO_SECURE_COOKIES must be a boolean, got %q", v)
+		}
+		c.SecureCookies, c.SecureCookiesSet = b, true
 	}
 	if (c.GoogleClientID == "") != (c.GoogleClientSecret == "") {
 		return c, fmt.Errorf("UMAGO_GOOGLE_CLIENT_ID and UMAGO_GOOGLE_CLIENT_SECRET must be set together")

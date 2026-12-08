@@ -62,6 +62,10 @@ type Admin struct {
 	store    *SessionStore
 	users    *users.Store
 
+	// secureCookies pins the cookie Secure attribute when secureCookiesSet.
+	secureCookies    bool
+	secureCookiesSet bool
+
 	mu       sync.Mutex
 	sessions map[string]cachedSession
 	pending  map[string]pendingLogin
@@ -89,6 +93,13 @@ func NewAdmin(username, password string, store *SessionStore) *Admin {
 // SetUsers wires the accounts table. With it set, logins go through users
 // (with roles and 2FA); without it, only the env login works.
 func (a *Admin) SetUsers(us *users.Store) { a.users = us }
+
+// SetSecureCookies pins the Secure attribute of the session cookie. Without
+// it the cookie is Secure only when the request arrived over HTTPS (TLS or
+// X-Forwarded-Proto from a trusted proxy).
+func (a *Admin) SetSecureCookies(secure, set bool) {
+	a.secureCookies, a.secureCookiesSet = secure, set
+}
 
 // Enabled reports whether admin authentication is configured.
 func (a *Admin) Enabled() bool { return a != nil && a.enabled }
@@ -312,13 +323,20 @@ func (a *Admin) RequestIdentity(r *http.Request) (Session, bool) {
 func (a *Admin) SetCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: SessionCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: isHTTPS(r), MaxAge: int(SessionTTL.Seconds()),
+		Secure: a.cookieSecure(r), MaxAge: int(SessionTTL.Seconds()),
 	})
 }
 
 // ClearCookie removes the session cookie.
 func (a *Admin) ClearCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS(r), MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: a.cookieSecure(r), MaxAge: -1})
+}
+
+func (a *Admin) cookieSecure(r *http.Request) bool {
+	if a.secureCookiesSet {
+		return a.secureCookies
+	}
+	return isHTTPS(r)
 }
 
 func isHTTPS(r *http.Request) bool {

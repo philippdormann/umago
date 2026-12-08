@@ -70,6 +70,7 @@ func run() error {
 	defer stop()
 
 	admin := auth.NewAdmin(cfg.AdminUser, cfg.AdminPassword, auth.NewSessionStore(db))
+	admin.SetSecureCookies(cfg.SecureCookies, cfg.SecureCookiesSet)
 	accounts := users.New(db)
 	admin.SetUsers(accounts)
 	if err := accounts.Bootstrap(ctx, cfg.AdminUser, cfg.AdminPassword); err != nil {
