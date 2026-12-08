@@ -141,6 +141,8 @@ Per site:
 
 **Rollups.** `hourly_stats` holds page views and distinct visitors per hour. `daily_stats` holds, per day, a total plus every dimension (page, entry, exit, channel, referrer, country, region, language, device, browser, OS, title, host, event, all five UTM tags, all six ad click ids, logged-in user), capped at 500 keys per dimension per day with the rest folded into "Other". `visit_stats` holds per-day visits, bounces and visit seconds. Raw events are pruned after the retention period; two days is the floor because today and yesterday are rebuilt from them. Event properties, sessions, funnels, journeys and vitals read raw events directly, so they reach back exactly as far as retention.
 
+**Event properties.** Custom properties are minimised before storage: the raw `x` payload is capped at 8 KiB by default (`UMAGO_PROPS_MAX_BYTES`), flattened to at most 20 keys of 100 characters with 500-character values, and can be narrowed to a dotted-key allowlist (`UMAGO_PROPS_ALLOWED_KEYS`). Send only the properties you actually query; oversized payloads and keys outside the allowlist are discarded rather than stored.
+
 **Favicons.** Umago fetches your site's icon from the site itself (declared `<link rel="icon">`, then `/favicon.ico`) and caches referrer icons the same way, so the dashboard never asks Google or a CDN. Every fetch goes through a guard that refuses loopback, private, link-local and carrier-grade NAT addresses, including after redirects, and dials the checked IP rather than the name.
 
 **Map.** Country outlines come from Natural Earth (public domain) bundled into the UI, rendered by MapLibre with no tiles and no attribution requirement. Antarctica is left out and rings that cross the antimeridian are unwrapped so nothing fills the canvas. MapLibre loads in its own chunk after the dashboard's first paint.
@@ -283,6 +285,8 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_DATABASE_PATH` | `/data/umago.db` | SQLite file (WAL mode, migrations applied on start). Ignored when `UMAGO_DATABASE_URL` is set |
 | `UMAGO_DATABASE_URL` | | Postgres DSN, e.g. `postgres://user:pass@host:5432/umago?sslmode=disable`. When set, Postgres is used instead of SQLite |
 | `UMAGO_RETENTION_DAYS` | `7` | Days of raw events to keep, minimum 2. When set it pins the value; leave unset to manage it from Settings. Rollups are kept forever |
+| `UMAGO_PROPS_MAX_BYTES` | `8192` | Cap on the JSON property payload of one hit; larger payloads are dropped whole. 1 to 65536 |
+| `UMAGO_PROPS_ALLOWED_KEYS` | | Comma-separated dotted property paths to keep, e.g. `plan,meta.src`. An entry keeps its subtree (`meta` allows `meta.*`). Unset = all keys |
 | `UMAGO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. JSON logs on stdout |
 | `UMAGO_ADMIN_USER` | | Dashboard username; set together with the password |
 | `UMAGO_ADMIN_PASSWORD` | | 8+ characters. Unset = no login |

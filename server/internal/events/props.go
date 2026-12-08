@@ -1,6 +1,7 @@
 package events
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"sort"
@@ -17,6 +18,11 @@ const (
 	maxProps     = 20
 	maxPropKey   = 100
 	maxPropValue = 500
+
+	// DefaultMaxPropsBytes caps the raw JSON property payload of one hit.
+	// Anything larger is dropped unparsed: an event property is a small label
+	// for a breakdown, not a place to park documents.
+	DefaultMaxPropsBytes = 8 << 10
 )
 
 type prop struct {
@@ -140,14 +146,91 @@ func Visit(ctx context.Context, db *database.DB, siteID, visitor string, now tim
 	return id, nil
 }
 
-// ParseProps decodes the raw property payload of a collect hit.
-func ParseProps(raw []byte) map[string]any {
-	if len(strings.TrimSpace(string(raw))) == 0 || strings.TrimSpace(string(raw)) == "null" {
+// PropsOptions bounds and filters what ParseProps keeps. The zero value is
+// safe: DefaultMaxPropsBytes and every key allowed.
+type PropsOptions struct {
+	// MaxBytes caps the raw JSON payload; larger payloads are dropped whole.
+	// Zero means DefaultMaxPropsBytes.
+	MaxBytes int
+	// AllowedKeys, when non-empty, keeps only these property paths. An entry
+	// allows that key and everything nested below it: "plan" keeps plan,
+	// "meta" keeps meta.*, and "meta.src" keeps just that leaf. Paths are
+	// dotted, matching the keys stored in event_data.
+	AllowedKeys []string
+}
+
+// ParseProps decodes the raw property payload of a collect hit. It minimises
+// on purpose: oversized JSON is dropped unparsed, and opt.AllowedKeys can
+// narrow the payload to the properties the dashboard actually queries. Only
+// what survives here is flattened into event_data rows.
+func ParseProps(raw []byte, opt PropsOptions) map[string]any {
+	limit := opt.MaxBytes
+	if limit <= 0 {
+		limit = DefaultMaxPropsBytes
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" || len(raw) > limit {
 		return nil
 	}
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil
 	}
+	if len(opt.AllowedKeys) > 0 {
+		m = filterProps(m, opt.AllowedKeys)
+	}
 	return m
+}
+
+// filterProps keeps only allowed paths while preserving the object shape, so
+// the normal flattening still applies. It returns nil when nothing survives.
+func filterProps(m map[string]any, allowed []string) map[string]any {
+	keep := make(map[string]struct{}, len(allowed))
+	for _, k := range allowed {
+		if k = strings.TrimSpace(k); k != "" {
+			keep[k] = struct{}{}
+		}
+	}
+	if len(keep) == 0 {
+		return m
+	}
+	out := filterAt(m, keep, "")
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func filterAt(m map[string]any, allowed map[string]struct{}, prefix string) map[string]any {
+	out := map[string]any{}
+	for k, v := range m {
+		path := k
+		if prefix != "" {
+			path = prefix + "." + k
+		}
+		if child, ok := v.(map[string]any); ok {
+			if sub := filterAt(child, allowed, path); len(sub) > 0 {
+				out[k] = sub
+			}
+			continue
+		}
+		if allowedPath(path, allowed) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// allowedPath reports whether path, or one of its dotted parents, is allowed.
+func allowedPath(path string, allowed map[string]struct{}) bool {
+	for {
+		if _, ok := allowed[path]; ok {
+			return true
+		}
+		i := strings.LastIndexByte(path, '.')
+		if i < 0 {
+			return false
+		}
+		path = path[:i]
+	}
 }

@@ -82,8 +82,11 @@ type Server struct {
 	// Retention defaults and whether the environment pins them.
 	RetentionDays    int
 	RetentionFromEnv bool
-	StartedAt        time.Time
-	DatabasePath     string
+	// PropsOptions bounds and filters custom event properties before they
+	// are stored. The zero value applies the events package defaults.
+	PropsOptions events.PropsOptions
+	StartedAt    time.Time
+	DatabasePath string
 	// ScriptNames lists the top-level .js paths the snippet is served
 	// from. Empty means the default (umago.js); duplicates are served
 	// once.
@@ -495,7 +498,7 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 	case name == "" || name == "pageview":
 	case name == "identify":
 		ev.Kind = events.KindIdentify
-		ev.Props = events.ParseProps(in.Props)
+		ev.Props = events.ParseProps(in.Props, s.PropsOptions)
 	case name == "vitals":
 		ev.Kind = events.KindVitals
 		ev.Vitals = &events.Vitals{LCP: clampVital(in.LCP, 3600000), INP: clampVital(in.INP, 3600000), CLS: clampVital(in.CLS, 100), FCP: clampVital(in.FCP, 3600000), TTFB: clampVital(in.TTFB, 3600000)}
@@ -504,7 +507,7 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 			name = name[:50]
 		}
 		ev.Kind, ev.Name = events.KindEvent, name
-		ev.Props = events.ParseProps(in.Props)
+		ev.Props = events.ParseProps(in.Props, s.PropsOptions)
 	}
 	if len(ev.DistinctID) > 50 {
 		ev.DistinctID = ev.DistinctID[:50]

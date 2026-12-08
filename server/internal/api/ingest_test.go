@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/philippdormann/umago/server/internal/events"
 )
 
 func TestIngestVisitsAndProps(t *testing.T) {
@@ -191,6 +193,52 @@ func TestBatchAndLinks(t *testing.T) {
 	rr = doAs(t, h, "GET", "/api/v1/sites/"+site.ID+"/links", nil, "", "")
 	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"clicks":1`) {
 		t.Fatalf("link clicks: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestIngestPropsOptions(t *testing.T) {
+	s := newServer(t, "", "")
+	s.Now = func() time.Time { return time.Date(2026, 9, 3, 12, 30, 0, 0, time.UTC) }
+	s.TrustProxy = true
+	s.PropsOptions = events.PropsOptions{MaxBytes: 128, AllowedKeys: []string{"plan", "meta.src"}}
+	h := s.Handler()
+
+	rr := do(t, h, "POST", "/api/v1/sites", map[string]any{"name": "Props", "domain": "example.com"}, nil)
+	if rr.Code != 201 {
+		t.Fatalf("create: %d %s", rr.Code, rr.Body)
+	}
+	var site siteView
+	if err := json.Unmarshal(rr.Body.Bytes(), &site); err != nil {
+		t.Fatal(err)
+	}
+	ua := map[string]string{"User-Agent": chromeMac, "X-Forwarded-For": "9.9.9.9"}
+	base := map[string]any{"s": site.ID, "u": "https://example.com/", "tz": "Europe/London"}
+	hit := func(props map[string]any) {
+		if rr := do(t, h, "POST", "/api/v1/collect", merge(base, map[string]any{"n": "signup", "x": props}), ua); rr.Code != 202 {
+			t.Fatalf("collect: %d %s", rr.Code, rr.Body)
+		}
+	}
+	hit(map[string]any{"plan": "pro", "secret": "hunter2", "meta": map[string]any{"src": "ad", "secret": "x"}})
+	hit(map[string]any{"plan": strings.Repeat("x", 200)}) // over MaxBytes: dropped whole
+	if err := s.Writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := s.DB.Query(`SELECT key, sval FROM event_data ORDER BY key`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		got[k] = v
+	}
+	if len(got) != 2 || got["plan"] != "pro" || got["meta.src"] != "ad" {
+		t.Fatalf("props: %v", got)
 	}
 }
 

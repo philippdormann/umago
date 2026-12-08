@@ -108,7 +108,8 @@ func run() error {
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db),
 		GeoIP: geoip.New(db, log),
 		Users: accounts, Keys: users.NewKeyStore(db), RetentionDays: cfg.RetentionDays, RetentionFromEnv: cfg.RetentionDaysSet, StartedAt: time.Now(), DatabasePath: cfg.DatabasePath, Google: google, Polar: polarSvc,
-		ScriptNames: cfg.ScriptNames,
+		ScriptNames:  cfg.ScriptNames,
+		PropsOptions: events.PropsOptions{MaxBytes: cfg.PropsMaxBytes, AllowedKeys: cfg.PropsAllowedKeys},
 	}
 	srv.GeoIP.FilePath = cfg.GeoIPPath
 	srv.GeoIP.Mode, srv.GeoIP.ModeSet = cfg.GeoIPMode, cfg.GeoIPModeSet
