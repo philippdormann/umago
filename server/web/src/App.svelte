@@ -157,4 +157,7 @@
     font: var(--up-type-ui);
   }
   .skip-link:focus { top: 12px; }
+  @media (max-width: 480px) {
+    .right { flex-shrink: 1; flex-wrap: wrap; justify-content: flex-end; white-space: normal; }
+  }
 </style>
