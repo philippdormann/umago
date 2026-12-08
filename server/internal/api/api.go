@@ -581,7 +581,6 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, need2FA, ok := s.Admin.StartLogin(r.Context(), in.Username, in.Password)
 	if !ok {
-		time.Sleep(400 * time.Millisecond)
 		s.Log.Warn("auth.login_failed", "remote", redactIP(r.RemoteAddr))
 		writeError(w, http.StatusUnauthorized, "bad_credentials", "wrong username or password")
 		return

@@ -66,11 +66,18 @@ type Admin struct {
 	sessions map[string]cachedSession
 	pending  map[string]pendingLogin
 	now      func() time.Time
+	limiter  *loginLimiter
 }
+
+// dummyPasswordHash is compared against when a username does not exist so a
+// miss costs the same bcrypt work as a wrong password (no user enumeration
+// by timing). It is a bcrypt hash of a fixed throwaway string.
+const dummyPasswordHash = "$2a$10$g7iG7M3M5fPQLTBdZ8tYbOUxdNMet3RSbS6IYWJIq0p1LF6nCZH/m"
 
 // NewAdmin returns an Admin; it is enabled only when both values are non-empty.
 func NewAdmin(username, password string, store *SessionStore) *Admin {
 	a := &Admin{sessions: map[string]cachedSession{}, pending: map[string]pendingLogin{}, now: time.Now, store: store}
+	a.limiter = newLoginLimiter(func() time.Time { return a.now() })
 	if username != "" && password != "" {
 		a.enabled = true
 		a.username = username
@@ -96,21 +103,37 @@ func (a *Admin) Check(username, password string) bool {
 	return u && p
 }
 
+// loginKey normalizes an account name into a limiter key.
+func loginKey(username string) string { return strings.ToLower(strings.TrimSpace(username)) }
+
+// checkUser verifies a username/password against the accounts table under the
+// login rate limiter. It returns the user and their password hash on success.
+func (a *Admin) checkUser(ctx context.Context, username, password string) (users.User, string, bool) {
+	key := loginKey(username)
+	if !a.limiter.Allow(key) {
+		return users.User{}, "", false
+	}
+	u, err := a.users.GetByUsername(ctx, username)
+	if err != nil {
+		users.CheckPassword(dummyPasswordHash, password)
+		a.limiter.Fail(key)
+		return users.User{}, "", false
+	}
+	h, err := a.users.PassHash(ctx, u.ID)
+	if err != nil || !users.CheckPassword(h, password) {
+		a.limiter.Fail(key)
+		return users.User{}, "", false
+	}
+	a.limiter.Reset(key)
+	return u, h, true
+}
+
 // Login creates a session and returns its raw token. With accounts wired,
 // users who enrolled in 2FA are refused here and must use StartLogin.
 func (a *Admin) Login(ctx context.Context, username, password string) (string, bool) {
 	if a.users != nil {
-		u, err := a.users.GetByUsername(ctx, username)
-		if err != nil {
-			time.Sleep(400 * time.Millisecond)
-			return "", false
-		}
-		h, err := a.users.PassHash(ctx, u.ID)
-		if err != nil || !users.CheckPassword(h, password) {
-			time.Sleep(400 * time.Millisecond)
-			return "", false
-		}
-		if u.TOTPEnabled {
+		u, h, ok := a.checkUser(ctx, username, password)
+		if !ok || u.TOTPEnabled {
 			return "", false
 		}
 		return a.newSession(ctx, u.ID, h, u.Username, u.Role, false), true
@@ -128,14 +151,8 @@ func (a *Admin) StartLogin(ctx context.Context, username, password string) (tok 
 		tok, ok := a.Login(ctx, username, password)
 		return tok, false, ok
 	}
-	u, err := a.users.GetByUsername(ctx, username)
-	if err != nil {
-		time.Sleep(400 * time.Millisecond)
-		return "", false, false
-	}
-	h, err := a.users.PassHash(ctx, u.ID)
-	if err != nil || !users.CheckPassword(h, password) {
-		time.Sleep(400 * time.Millisecond)
+	u, h, ok := a.checkUser(ctx, username, password)
+	if !ok {
 		return "", false, false
 	}
 	if !u.TOTPEnabled {
@@ -163,10 +180,15 @@ func (a *Admin) FinishLogin(ctx context.Context, pending, code string) (string, 
 	if err != nil {
 		return "", false
 	}
-	if !a.users.TOTPVerify(ctx, u.ID, code) {
-		time.Sleep(400 * time.Millisecond)
+	key := "2fa:" + u.ID
+	if !a.limiter.Allow(key) {
 		return "", false
 	}
+	if !a.users.TOTPVerify(ctx, u.ID, code) {
+		a.limiter.Fail(key)
+		return "", false
+	}
+	a.limiter.Reset(key)
 	return a.newSession(ctx, u.ID, p.pwHash, u.Username, u.Role, false), true
 }
 
