@@ -207,8 +207,12 @@ button { font: inherit; }
 /* WCAG 2.2 2.5.8: every button stays at least 24×24, including the many
    text-only and glyph buttons that otherwise had no padding. */
 button { min-width: 24px; min-height: 24px; }
-:focus { outline: none; }
+/* Global keyboard focus ring (WCAG 2.4.7). Custom controls such as the
+   .plain and .gear buttons define no focus styles of their own, so this is
+   the only ring they get. Only pointer focus drops the outline; never
+   keyboard focus. */
 :focus-visible { outline: 2px solid var(--up-accent-hover); outline-offset: 3px; border-radius: 4px; }
+:focus:not(:focus-visible) { outline: none; }
 h1, h2, h3, p { margin: 0; }
 
 .page { width: 100%; min-width: 0; max-width: var(--up-page-max); margin: 0 auto; padding: 40px var(--up-page-pad) 64px; display: flex; flex-direction: column; gap: var(--up-space-6); }
