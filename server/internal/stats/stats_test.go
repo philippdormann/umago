@@ -1,8 +1,11 @@
 package stats
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/philippdormann/umago/server/internal/database"
 )
 
 func TestWindow(t *testing.T) {
@@ -39,5 +42,103 @@ func TestValidRange(t *testing.T) {
 		if ValidRange(r) {
 			t.Errorf("%s should not be valid", r)
 		}
+	}
+}
+
+// newCacheTestStore returns a Store over an empty in-memory database whose
+// clock the test controls.
+func newCacheTestStore(t *testing.T) (*Store, *time.Time) {
+	t.Helper()
+	db, err := database.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	st := New(db)
+	now := time.Date(2026, 9, 3, 12, 30, 0, 0, time.UTC)
+	st.clock = func() time.Time { return now }
+	return st, &now
+}
+
+// setPageviews replaces the total rollup of 2026-09-03, the day both the
+// 30d range and the custom window below cover.
+func setPageviews(t *testing.T, st *Store, n int) {
+	t.Helper()
+	if _, err := st.db.Exec(`DELETE FROM daily_stats`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`INSERT INTO daily_stats (site_id, day, dim, key, pageviews, visitors) VALUES (?, ?, 'total', '', ?, ?)`, "site-1", "2026-09-03", n, n); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSummaryCache(t *testing.T) {
+	ctx := context.Background()
+	st, now := newCacheTestStore(t)
+
+	setPageviews(t, st, 3)
+	sum, err := st.Summary(ctx, "site-1", "30d", *now, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Totals.Pageviews != 3 {
+		t.Fatalf("first summary: %+v", sum.Totals)
+	}
+
+	// A rollup written inside the TTL is not visible yet: the Summary is reused.
+	setPageviews(t, st, 5)
+	if sum, err = st.Summary(ctx, "site-1", "30d", *now, 10); err != nil {
+		t.Fatal(err)
+	}
+	if sum.Totals.Pageviews != 3 {
+		t.Fatalf("summary should come from cache, got %+v", sum.Totals)
+	}
+
+	// After the TTL the aggregation runs again and sees the new rollup.
+	*now = now.Add(SummaryCacheTTL + time.Second)
+	if sum, err = st.Summary(ctx, "site-1", "30d", *now, 10); err != nil {
+		t.Fatal(err)
+	}
+	if sum.Totals.Pageviews != 5 {
+		t.Fatalf("expired summary should be rebuilt, got %+v", sum.Totals)
+	}
+}
+
+func TestSummaryCustomCache(t *testing.T) {
+	ctx := context.Background()
+	st, now := newCacheTestStore(t)
+	from := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC)
+
+	setPageviews(t, st, 9)
+	if sum, err := st.SummaryCustom(ctx, "site-1", from, to, "day", 10); err != nil || sum.Totals.Pageviews != 9 {
+		t.Fatalf("custom summary: %+v %v", sum.Totals, err)
+	}
+	setPageviews(t, st, 11)
+	if sum, err := st.SummaryCustom(ctx, "site-1", from, to, "day", 10); err != nil || sum.Totals.Pageviews != 9 {
+		t.Fatalf("custom summary should come from cache: %+v %v", sum.Totals, err)
+	}
+	*now = now.Add(SummaryCacheTTL + time.Second)
+	if sum, err := st.SummaryCustom(ctx, "site-1", from, to, "day", 10); err != nil || sum.Totals.Pageviews != 11 {
+		t.Fatalf("custom summary should be rebuilt: %+v %v", sum.Totals, err)
+	}
+}
+
+func TestSummaryCacheKeyIncludesTop(t *testing.T) {
+	ctx := context.Background()
+	st, now := newCacheTestStore(t)
+	for i, p := range []string{"/a", "/b", "/c", "/d"} {
+		if _, err := st.db.Exec(`INSERT INTO daily_stats (site_id, day, dim, key, pageviews, visitors) VALUES (?, ?, 'page', ?, ?, ?)`, "site-1", "2026-09-03", p, 10-i, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full, err := st.Summary(ctx, "site-1", "30d", *now, 10)
+	if err != nil || len(full.Breakdowns["page"]) != 4 {
+		t.Fatalf("full breakdown: %d %v", len(full.Breakdowns["page"]), err)
+	}
+	// The MCP overview asks for 3 rows; it must not get the cached 10-row view.
+	short, err := st.Summary(ctx, "site-1", "30d", *now, 3)
+	if err != nil || len(short.Breakdowns["page"]) != 3 {
+		t.Fatalf("short breakdown: %d %v", len(short.Breakdowns["page"]), err)
 	}
 }

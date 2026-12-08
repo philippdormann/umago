@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/rollup"
@@ -135,11 +136,100 @@ func parseDay(s string) time.Time {
 	return t.UTC()
 }
 
+// SummaryCacheTTL is how long a built Summary is reused. Rollups are
+// refreshed at most every 30s on request, so a short TTL keeps the dashboard
+// fresh while collapsing the ~30 aggregation queries behind reloads, range
+// switches and concurrent viewers into one run.
+const SummaryCacheTTL = 30 * time.Second
+
+// maxCachedSummaries bounds the cache; one Summary is only a few KB.
+const maxCachedSummaries = 256
+
+// summaryKey identifies a cached Summary. Site and range are the natural key,
+// but the resolved window, bucket and top-N are included too because they all
+// change the payload: a site can have a custom default range, and MCP asks for
+// fewer breakdown rows than the dashboard.
+type summaryKey struct {
+	siteID string
+	rng    string
+	from   string
+	to     string
+	bucket string
+	top    int
+}
+
+type summaryEntry struct {
+	sum Summary
+	exp time.Time
+}
+
 // Store queries rollups.
-type Store struct{ db *database.DB }
+type Store struct {
+	db *database.DB
+
+	mu    sync.Mutex
+	cache map[summaryKey]summaryEntry
+	clock func() time.Time // time.Now; tests replace it
+}
 
 // New returns a Store.
-func New(db *database.DB) *Store { return &Store{db: db} }
+func New(db *database.DB) *Store {
+	return &Store{db: db, cache: map[summaryKey]summaryEntry{}, clock: time.Now}
+}
+
+func (s *Store) now() time.Time {
+	if s.clock == nil {
+		return time.Now()
+	}
+	return s.clock()
+}
+
+// cached returns a Summary built less than SummaryCacheTTL ago. The returned
+// value shares its slices and maps with the cache, so callers must treat them
+// as read-only.
+func (s *Store) cached(k summaryKey) (Summary, bool) {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.cache[k]
+	if !ok {
+		return Summary{}, false
+	}
+	if !now.Before(e.exp) {
+		delete(s.cache, k)
+		return Summary{}, false
+	}
+	return e.sum, true
+}
+
+// remember caches sum under k, pruning expired entries when the cache is full.
+func (s *Store) remember(k summaryKey, sum Summary) {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cache == nil {
+		s.cache = map[summaryKey]summaryEntry{}
+	}
+	if len(s.cache) >= maxCachedSummaries {
+		for key, e := range s.cache {
+			if !now.Before(e.exp) {
+				delete(s.cache, key)
+			}
+		}
+	}
+	if len(s.cache) >= maxCachedSummaries {
+		var drop summaryKey
+		var exp time.Time
+		first := true
+		for key, e := range s.cache {
+			if first || e.exp.Before(exp) {
+				drop, exp, first = key, e.exp, false
+			}
+		}
+		delete(s.cache, drop)
+	}
+	s.cache[k] = summaryEntry{sum: sum, exp: now.Add(SummaryCacheTTL)}
+}
 
 // Summary builds the dashboard payload.
 func (s *Store) Summary(ctx context.Context, siteID, rng string, now time.Time, top int) (Summary, error) {
@@ -153,6 +243,14 @@ func (s *Store) SummaryCustom(ctx context.Context, siteID string, from, to time.
 }
 
 func (s *Store) summary(ctx context.Context, siteID, rng string, from, to time.Time, bucket string, top int) (Summary, error) {
+	key := summaryKey{
+		siteID: siteID, rng: rng,
+		from: from.Format(time.RFC3339), to: to.Format(time.RFC3339),
+		bucket: bucket, top: top,
+	}
+	if sum, ok := s.cached(key); ok {
+		return sum, nil
+	}
 	out := Summary{Range: rng, From: from.Format(time.RFC3339), To: to.Format(time.RFC3339), Bucket: bucket, Breakdowns: map[string][]Row{}}
 
 	series, err := s.series(ctx, siteID, from, to, bucket)
@@ -190,6 +288,7 @@ func (s *Store) summary(ctx context.Context, siteID, rng string, from, to time.T
 	if err != nil {
 		return out, err
 	}
+	s.remember(key, out)
 	return out, nil
 }
 
