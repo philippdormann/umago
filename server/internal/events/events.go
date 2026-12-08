@@ -37,6 +37,17 @@ type Vitals struct {
 	TTFB *float64
 }
 
+// RawHit is the request-side input for enrichment that runs later in the
+// writer's flush loop, off the ingest path: parsing the user agent and
+// resolving GeoIP are too slow to do per request.
+type RawHit struct {
+	UserAgent   string
+	ScreenWidth int
+	// IP is set only when a GeoIP lookup may apply, i.e. no proxy/CDN
+	// country header was sent.
+	IP string
+}
+
 // Event is one enriched, anonymous hit.
 type Event struct {
 	SiteID   string
@@ -73,6 +84,9 @@ type Event struct {
 	Vitals     *Vitals
 	// Props are custom event properties, stored as event_data rows.
 	Props map[string]any
+	// Raw, when set, is the unparsed request input the writer enriches
+	// before writing.
+	Raw *RawHit
 }
 
 // VisitorHash derives the day-scoped anonymous visitor id. The IP and user
@@ -101,6 +115,9 @@ type Writer struct {
 	Written  atomic.Int64
 	flushReq chan chan error
 	running  atomic.Bool
+	// Enrich, when set, runs on every batch in the flush loop: it fills in
+	// derived fields and may drop events (bots). Set it before Start.
+	Enrich func([]Event) []Event
 }
 
 // NewWriter returns a Writer; call Start to begin flushing.
@@ -212,6 +229,12 @@ func (w *Writer) Flush() error {
 }
 
 func (w *Writer) write(batch []Event) error {
+	if w.Enrich != nil {
+		batch = w.Enrich(batch)
+		if len(batch) == 0 {
+			return nil
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	tx, err := w.db.BeginTx(ctx, nil)

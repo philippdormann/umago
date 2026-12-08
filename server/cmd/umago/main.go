@@ -86,7 +86,6 @@ func run() error {
 	}
 
 	writer := events.NewWriter(db, log)
-	writer.Start(ctx)
 	siteStore := sites.New(db)
 	fetcher := favicons.New(db)
 
@@ -117,6 +116,11 @@ func run() error {
 	srv.GeoIP.Source, srv.GeoIP.SourceSet = cfg.GeoIPSource, cfg.GeoIPSourceSet
 	srv.GeoIP.EnvKey = cfg.MaxMindKey
 	srv.GeoIP.EnsureLoaded(context.Background())
+
+	// UA and GeoIP enrichment runs in the writer's flush loop, not on the
+	// request path.
+	writer.Enrich = srv.EnrichBatch
+	writer.Start(ctx)
 
 	go maintenance(ctx, log, db, siteStore, st, fetcher, cfg)
 	go searchConsoleSync(ctx, google)

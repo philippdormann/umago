@@ -37,7 +37,7 @@ func newServer(t *testing.T, user, pass string) *Server {
 	}
 	t.Cleanup(func() { db.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return &Server{
+	s := &Server{
 		DB: db, Log: log, Sites: sites.New(db), Settings: settings.New(db), Writer: events.NewWriter(db, log),
 		Stats: stats.New(db), Favicons: favicons.New(db), Admin: auth.NewAdmin(user, pass, auth.NewSessionStore(db)),
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db), RetentionDays: 7,
@@ -45,6 +45,8 @@ func newServer(t *testing.T, user, pass string) *Server {
 		Google: searchconsole.NewService(searchconsole.NewStore(db), searchconsole.NewClient("", ""), log),
 		Polar:  polar.NewService(polar.NewStore(db), polar.NewClient(), log),
 	}
+	s.Writer.Enrich = s.EnrichBatch
+	return s
 }
 
 func do(t *testing.T, h http.Handler, method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
