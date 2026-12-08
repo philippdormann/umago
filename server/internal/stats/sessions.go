@@ -21,17 +21,21 @@ type VisitRow struct {
 	Device    string `json:"device"`
 }
 
-// Sessions lists recent visits in [from, to), newest first. Reads raw
-// events, so it only reaches as far back as retention.
-func (s *Store) Sessions(ctx context.Context, siteID string, from, to time.Time, limit int) ([]VisitRow, error) {
+// Sessions lists one page of recent visits in [from, to), newest first,
+// skipping the first offset visits. Reads raw events, so it only reaches
+// as far back as retention.
+func (s *Store) Sessions(ctx context.Context, siteID string, from, to time.Time, limit, offset int) ([]VisitRow, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT visit_id, MIN(ts), MAX(ts),
 		SUM(CASE WHEN kind = 'pageview' THEN 1 ELSE 0 END), SUM(CASE WHEN kind = 'event' THEN 1 ELSE 0 END)
 		FROM events WHERE site_id = ? AND ts >= ? AND ts < ? AND visit_id != ''
-		GROUP BY visit_id ORDER BY MAX(ts) DESC LIMIT ?`,
-		siteID, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), limit)
+		GROUP BY visit_id ORDER BY MAX(ts) DESC LIMIT ? OFFSET ?`,
+		siteID, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), limit, offset)
 	if err != nil {
 		return nil, err
 	}

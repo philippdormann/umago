@@ -34,14 +34,10 @@ func (s *Server) journeys(w http.ResponseWriter, r *http.Request) {
 		}
 		steps = n
 	}
-	limit := 20
-	if v := strings.TrimSpace(q.Get("limit")); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 || n > 100 {
-			writeError(w, http.StatusBadRequest, "invalid", "limit must be 1-100")
-			return
-		}
-		limit = n
+	p, err := parsePage(q, 20, maxJourneyPageSize)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid", err.Error())
+		return
 	}
 	start := strings.TrimSpace(q.Get("start"))
 	if len(start) > 200 {
@@ -53,7 +49,7 @@ func (s *Server) journeys(w http.ResponseWriter, r *http.Request) {
 	if floor.After(from) {
 		from, truncated = floor, true
 	}
-	res, err := s.Journeys.Report(r.Context(), st.ID, from, to, steps, limit, start)
+	res, err := s.Journeys.Report(r.Context(), st.ID, from, to, steps, p.limit, p.offset, start)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid", err.Error())
 		return
@@ -61,5 +57,5 @@ func (s *Server) journeys(w http.ResponseWriter, r *http.Request) {
 	if truncated {
 		res.Truncated = true
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"range": rng, "journeys": res, "truncated": truncated})
+	writeJSON(w, http.StatusOK, p.addNext(map[string]any{"range": rng, "journeys": res, "truncated": truncated}, len(res.Paths)))
 }

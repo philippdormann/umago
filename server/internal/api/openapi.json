@@ -234,7 +234,7 @@
       "get": {
         "tags": ["analytics"],
         "summary": "Full breakdown for one dimension",
-        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Dim" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "$ref": "#/components/parameters/Limit500" }, { "$ref": "#/components/parameters/ShareQuery" }],
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Dim" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "$ref": "#/components/parameters/Limit500" }, { "$ref": "#/components/parameters/Cursor" }, { "$ref": "#/components/parameters/ShareQuery" }],
         "responses": {
           "200": { "description": "rows best first", "content": { "application/json": { "schema": { "type": "object", "properties": { "dim": { "type": "string" }, "range": { "type": "string" }, "rows": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } } } } } },
           "400": { "description": "bad dim or range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
@@ -270,7 +270,7 @@
       "get": {
         "tags": ["analytics"],
         "summary": "Custom event property keys, then top values",
-        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "name": "event", "in": "query", "required": true, "schema": { "type": "string" } }, { "name": "key", "in": "query", "schema": { "type": "string" } }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }],
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "name": "event", "in": "query", "required": true, "schema": { "type": "string" } }, { "name": "key", "in": "query", "schema": { "type": "string" } }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "name": "limit", "in": "query", "description": "1-500, default 100.", "schema": { "type": "integer", "default": 100 } }, { "$ref": "#/components/parameters/Cursor" }],
         "responses": { "200": { "description": "keys or values", "content": { "application/json": { "schema": { "type": "object" } } } } }
       }
     },
@@ -287,7 +287,7 @@
         "tags": ["analytics"],
         "summary": "Recent visits",
         "description": "Reads raw events, limited by retention. limit 1-500, default 100.",
-        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 100 } }],
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 100 } }, { "$ref": "#/components/parameters/Cursor" }],
         "responses": { "200": { "description": "sessions", "content": { "application/json": { "schema": { "type": "object" } } } } }
       }
     },
@@ -343,10 +343,10 @@
       "get": {
         "tags": ["analytics"],
         "summary": "Journey: paths visits take",
-        "description": "Top page sequences with visits and share, top pages per step position, and top step-to-step transitions. steps 2-7 (default 4), limit 1-100 (default 20), start keeps only visits whose first page matches. Reads raw events, limited by retention.",
-        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "name": "steps", "in": "query", "schema": { "type": "integer", "minimum": 2, "maximum": 7, "default": 4 } }, { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } }, { "name": "start", "in": "query", "description": "Only visits whose first page is this path.", "schema": { "type": "string" } }],
+        "description": "Top page sequences with visits and share, top pages per step position, and top step-to-step transitions. steps 2-7 (default 4), limit 1-100 (default 20), cursor pages the paths list, start keeps only visits whose first page matches. Reads raw events, limited by retention.",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "name": "steps", "in": "query", "schema": { "type": "integer", "minimum": 2, "maximum": 7, "default": 4 } }, { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } }, { "$ref": "#/components/parameters/Cursor" }, { "name": "start", "in": "query", "description": "Only visits whose first page is this path.", "schema": { "type": "string" } }],
         "responses": {
-          "200": { "description": "range and journey report", "content": { "application/json": { "schema": { "type": "object", "properties": { "range": { "type": "string" }, "journeys": { "$ref": "#/components/schemas/JourneyReport" }, "truncated": { "type": "boolean" } } } } } },
+          "200": { "description": "range and journey report", "content": { "application/json": { "schema": { "type": "object", "properties": { "range": { "type": "string" }, "journeys": { "$ref": "#/components/schemas/JourneyReport" }, "truncated": { "type": "boolean" }, "next_cursor": { "type": "string" } } } } } },
           "400": { "description": "bad range, steps or limit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
@@ -757,6 +757,7 @@
       "Compare": { "name": "compare", "in": "query", "description": "compare=prev overlays the previous window.", "schema": { "type": "string", "enum": ["prev"] } },
       "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 10 } },
       "Limit500": { "name": "limit", "in": "query", "description": "1-500, default 500 for breakdowns.", "schema": { "type": "integer", "default": 500 } },
+      "Cursor": { "name": "cursor", "in": "query", "description": "Opaque next_cursor from a previous page. Responses carry next_cursor while more rows exist.", "schema": { "type": "string" } },
       "Dim": { "name": "dim", "in": "query", "required": true, "schema": { "$ref": "#/components/schemas/Dim" } }
     },
     "schemas": {

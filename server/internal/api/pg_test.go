@@ -66,7 +66,7 @@ func TestPostgresAnalytics(t *testing.T) {
 	if len(sum.Breakdowns["entry"]) != 1 || len(sum.Breakdowns["exit"]) != 1 {
 		t.Fatalf("entry/exit: %v %v", sum.Breakdowns["entry"], sum.Breakdowns["exit"])
 	}
-	keys, err := st.EventKeys(ctx, site.ID, "signup", base.Add(-time.Hour), base.Add(time.Hour))
+	keys, err := st.EventKeys(ctx, site.ID, "signup", base.Add(-time.Hour), base.Add(time.Hour), 100, 0)
 	if err != nil || len(keys) != 1 || keys[0].Key != "plan" {
 		t.Fatalf("event keys: %v %v", keys, err)
 	}
@@ -74,7 +74,7 @@ func TestPostgresAnalytics(t *testing.T) {
 	if err != nil || rep.LCP.Count != 1 || rep.LCP.P75 != 800 {
 		t.Fatalf("vitals: %+v %v", rep, err)
 	}
-	sess, err := st.Sessions(ctx, site.ID, base.Add(-time.Hour), base.Add(time.Hour), 10)
+	sess, err := st.Sessions(ctx, site.ID, base.Add(-time.Hour), base.Add(time.Hour), 10, 0)
 	if err != nil || len(sess) != 1 || sess[0].Pageviews != 2 {
 		t.Fatalf("sessions: %+v %v", sess, err)
 	}

@@ -114,7 +114,7 @@ func (s *Store) filteredSummary(ctx context.Context, siteID, rng string, from, t
 		return out, err
 	}
 	for _, dim := range Dims {
-		if out.Breakdowns[dim], err = s.filteredBreakdown(ctx, siteID, dim, from, to, top, f); err != nil {
+		if out.Breakdowns[dim], err = s.filteredBreakdown(ctx, siteID, dim, from, to, top, 0, f); err != nil {
 			return out, err
 		}
 	}
@@ -123,17 +123,17 @@ func (s *Store) filteredSummary(ctx context.Context, siteID, rng string, from, t
 }
 
 // FilteredBreakdown is Breakdown for the visitors matching f.
-func (s *Store) FilteredBreakdown(ctx context.Context, siteID, dim, rng string, now time.Time, limit int, f Filters, retentionDays int) ([]Row, error) {
+func (s *Store) FilteredBreakdown(ctx context.Context, siteID, dim, rng string, now time.Time, limit, offset int, f Filters, retentionDays int) ([]Row, error) {
 	from, to, _ := Window(rng, now)
 	if floor := now.UTC().AddDate(0, 0, -retentionDays).Truncate(24 * time.Hour); floor.After(from) {
 		from = floor
 	}
-	return s.FilteredBreakdownCustom(ctx, siteID, dim, from, to, limit, f)
+	return s.FilteredBreakdownCustom(ctx, siteID, dim, from, to, limit, offset, f)
 }
 
 // FilteredBreakdownCustom is FilteredBreakdown for an explicit window.
-func (s *Store) FilteredBreakdownCustom(ctx context.Context, siteID, dim string, from, to time.Time, limit int, f Filters) ([]Row, error) {
-	return s.filteredBreakdown(ctx, siteID, dim, from, to, limit, f)
+func (s *Store) FilteredBreakdownCustom(ctx context.Context, siteID, dim string, from, to time.Time, limit, offset int, f Filters) ([]Row, error) {
+	return s.filteredBreakdown(ctx, siteID, dim, from, to, limit, offset, f)
 }
 
 func (s *Store) filteredTotals(ctx context.Context, siteID string, from, to time.Time, f Filters) (Totals, error) {
@@ -179,7 +179,7 @@ func (s *Store) filteredSeries(ctx context.Context, siteID string, from, to time
 	return out, nil
 }
 
-func (s *Store) filteredBreakdown(ctx context.Context, siteID, dim string, from, to time.Time, top int, f Filters) ([]Row, error) {
+func (s *Store) filteredBreakdown(ctx context.Context, siteID, dim string, from, to time.Time, top, offset int, f Filters) ([]Row, error) {
 	col := rollup.DimColumn[dim]
 	cte, args := f.matching(siteID, from, to)
 	args = append(args, siteID, ids.Format(from), ids.Format(to))
@@ -201,8 +201,8 @@ func (s *Store) filteredBreakdown(ctx context.Context, siteID, dim string, from,
 	if rollup.NonemptyDims[dim] {
 		query += ` AND e.` + col + ` != ''`
 	}
-	query += ` GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT ?`
-	args = append(args, top)
+	query += ` GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT ? OFFSET ?`
+	args = append(args, top, offset)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

@@ -69,9 +69,10 @@ func New(db *database.DB) *Store { return &Store{db: db} }
 
 // Report builds the journey for [from, to), following at most steps pages
 // per visit. start, when non-empty, keeps only visits whose first page is
-// start. limit caps the paths and transitions returned. It reads raw events,
-// so it only reaches as far back as retention.
-func (s *Store) Report(ctx context.Context, siteID string, from, to time.Time, steps, limit int, start string) (Report, error) {
+// start. limit caps the paths and transitions returned; offset skips that
+// many paths, so callers can page through them. It reads raw events, so it
+// only reaches as far back as retention.
+func (s *Store) Report(ctx context.Context, siteID string, from, to time.Time, steps, limit, offset int, start string) (Report, error) {
 	var out Report
 	if steps < MinSteps || steps > MaxSteps {
 		return out, fmt.Errorf("steps must be %d-%d", MinSteps, MaxSteps)
@@ -159,6 +160,13 @@ func (s *Store) Report(ctx context.Context, siteID string, from, to time.Time, s
 		}
 		return strings.Join(out.Paths[i].Pages, " ") < strings.Join(out.Paths[j].Pages, " ")
 	})
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(out.Paths) {
+		offset = len(out.Paths)
+	}
+	out.Paths = out.Paths[offset:]
 	if len(out.Paths) > limit {
 		out.Paths = out.Paths[:limit]
 	}

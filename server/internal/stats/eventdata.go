@@ -17,14 +17,21 @@ type ValueCount struct {
 	Count int    `json:"count"`
 }
 
-// EventKeys lists the property keys recorded for an event in [from, to).
-// Reads raw events, so it only reaches as far back as retention.
-func (s *Store) EventKeys(ctx context.Context, siteID, event string, from, to time.Time) ([]KeyCount, error) {
+// EventKeys lists one page of the property keys recorded for an event in
+// [from, to), busiest first. Reads raw events, so it only reaches as far
+// back as retention.
+func (s *Store) EventKeys(ctx context.Context, siteID, event string, from, to time.Time, limit, offset int) ([]KeyCount, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT ed.key, COUNT(DISTINCT ed.event_id) FROM event_data ed
 		JOIN events e ON e.id = ed.event_id
 		WHERE e.site_id = ? AND e.name = ? AND e.kind = 'event' AND e.ts >= ? AND e.ts < ?
-		GROUP BY ed.key ORDER BY 2 DESC, 1 ASC LIMIT 100`,
-		siteID, event, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"))
+		GROUP BY ed.key ORDER BY 2 DESC, 1 ASC LIMIT ? OFFSET ?`,
+		siteID, event, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -40,17 +47,20 @@ func (s *Store) EventKeys(ctx context.Context, siteID, event string, from, to ti
 	return out, rows.Err()
 }
 
-// EventValues lists the top values of one property key and the total count
-// before the limit, so callers can account for the values left out.
-func (s *Store) EventValues(ctx context.Context, siteID, event, key string, from, to time.Time, limit int) ([]ValueCount, int, error) {
+// EventValues lists one page of values of one property key and the total
+// count before the limit, so callers can account for the values left out.
+func (s *Store) EventValues(ctx context.Context, siteID, event, key string, from, to time.Time, limit, offset int) ([]ValueCount, int, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT ed.sval, COUNT(*), COUNT(*) OVER() FROM event_data ed
 		JOIN events e ON e.id = ed.event_id
 		WHERE e.site_id = ? AND e.name = ? AND e.kind = 'event' AND e.ts >= ? AND e.ts < ? AND ed.key = ?
-		GROUP BY ed.sval ORDER BY 2 DESC, 1 ASC LIMIT ?`,
-		siteID, event, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), key, limit)
+		GROUP BY ed.sval ORDER BY 2 DESC, 1 ASC LIMIT ? OFFSET ?`,
+		siteID, event, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), key, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
