@@ -60,6 +60,12 @@
   const route = $derived(router.route)
 
   let main = $state<HTMLElement | null>(null)
+  function skipToMain(e: MouseEvent) {
+    e.preventDefault()
+    if (!main) return
+    main.focus({ preventScroll: true })
+    main.scrollIntoView()
+  }
   const ROUTE_TITLES: Record<string, string> = {
     sites: 'Websites', site: 'Analytics', settings: 'Settings',
     share: 'Shared dashboard', notfound: 'Not found',
@@ -80,7 +86,7 @@
 </script>
 
 <ModeWatcher />
-<a href="#main" class="skip-link" onclick={(e) => { e.preventDefault(); main?.focus() }}>Skip to content</a>
+<a href="#main" class="skip-link" onclick={skipToMain}>Skip to content</a>
 <div class="page" class:wide={route.name === 'site'}>
   <header>
     <a href="/" onclick={link} class="brand"><Logo {title} crumb={route.name === 'site' ? 'Analytics' : route.name === 'settings' ? 'Settings' : ''} /></a>
@@ -138,7 +144,7 @@
   .gear { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; color: var(--up-text-muted); }
   .gear:hover { color: var(--up-ink); }
   main.body { display: flex; flex-direction: column; }
-  main.body:focus { outline: none; }
+  main.body:focus:not(:focus-visible) { outline: none; }
   .route { display: flex; flex-direction: column; gap: 36px; }
   .route-error {
     display: flex; align-items: center; gap: 16px;
