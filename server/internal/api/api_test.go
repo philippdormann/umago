@@ -47,7 +47,9 @@ func newServer(t *testing.T, user, pass string) *Server {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	notifier := notifications.NewDispatcher(notifications.New(db, box), log)
+	notificationStore := notifications.New(db, box)
+	notificationStore.AllowPrivateTargets = true // tests use httptest servers on loopback
+	notifier := notifications.NewDispatcher(notificationStore, log)
 	notifier.Start(ctx)
 	t.Cleanup(func() { cancel(); notifier.Wait() })
 	s := &Server{

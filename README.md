@@ -152,7 +152,7 @@ Per site:
 
 ## Outbound notifications
 
-Rules belong to a site and can be created, deleted and test-sent from that site's Settings panel, or managed with the endpoints above. Four channels are supported:
+Rules belong to a site and can be created, deleted and test-sent from that site's Settings panel; editing uses `PUT /api/v1/sites/:id/notifications/:rid` because a saved target is never echoed back. Four channels are supported:
 
 | Channel | Target | Request body |
 | --- | --- | --- |
@@ -177,6 +177,8 @@ curl -X POST 'http://localhost:8082/api/v1/sites/site_…/notifications' \
 ```
 
 Ingest never waits on a target: it only drops the event onto a buffered channel. Matching, rendering and delivery run in background workers with a five-second timeout per attempt and two bounded retries; non-2xx responses and transport failures are retried, then dropped with a warning. No third-party runtime client is used.
+
+Webhook targets must be public HTTP(S) addresses. The same guard used for favicon fetches rejects loopback, private, link-local and carrier-grade NAT addresses when a rule is saved and on every connection, including after redirects. For a webhook on your own network, set `UMAGO_NOTIFICATIONS_ALLOW_PRIVATE_TARGETS=true` and restart; that opt-in applies only to outbound notifications.
 
 Webhook URLs and bot tokens are sealed at rest with `UMAGO_ENCRYPTION_KEY` when it is set (the same key as other stored credentials), and GET responses never contain them: only `url_set`/`token_set`, a host-only `url_hint`, and a `sha256:` hash of the effective target. Logs mark targets by that hash, never by URL or token, and response bodies from targets are discarded rather than logged. The bot token does appear in the request path to the Telegram API, as required by its bot API.
 
@@ -367,6 +369,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_SMTP_FROM` | | From address on report emails |
 | `UMAGO_SMTP_TLS` | `starttls` | `none` (trusted local relay only), `starttls` or `tls` (implicit TLS) |
 | `UMAGO_REPORT_TIMEZONE` | `UTC` | IANA zone that decides when weekly (Monday) and monthly (1st) reports are due and bounds their periods |
+| `UMAGO_NOTIFICATIONS_ALLOW_PRIVATE_TARGETS` | `false` | Allow notification webhooks to target loopback, private or link-local addresses (for a local relay or proxy) |
 
 Umago reads the client IP from `X-Forwarded-For` (or `X-Real-IP`), which Traefik and most proxies set, unless `UMAGO_TRUST_PROXY=false`. The IP is only ever hashed.
 

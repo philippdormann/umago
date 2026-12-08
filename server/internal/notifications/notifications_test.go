@@ -44,7 +44,9 @@ func testStore(t *testing.T, db *database.DB) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(db, box)
+	s := New(db, box)
+	s.AllowPrivateTargets = true // tests use httptest servers on loopback
+	return s
 }
 
 type captured struct {
@@ -372,6 +374,35 @@ func TestRenderTokens(t *testing.T) {
 	}
 	if text := Render(strings.Repeat("x", maxMessageLen+50), msg); len(text) != maxMessageLen {
 		t.Fatalf("template length: %d", len(text))
+	}
+}
+
+func TestPrivateTargetsNeedOptIn(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	site := testSite(t, db)
+	st := testStore(t, db)
+	st.AllowPrivateTargets = false
+	in := Input{Channel: ChannelWebhook, URL: "http://127.0.0.1:8080/hook", Trigger: TriggerEvent, EventName: "signup"}
+	if _, err := st.Create(ctx, site.ID, in); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("private target: got %v, want ErrInvalid", err)
+	}
+	st.AllowPrivateTargets = true
+	if _, err := st.Create(ctx, site.ID, in); err != nil {
+		t.Fatalf("opted-in private target: %v", err)
+	}
+}
+
+func TestDefaultClientIsGuarded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	rule := Rule{ID: "ntf_guard", Channel: ChannelWebhook, URL: srv.URL, Template: DefaultTemplate}
+	d := NewDispatcher(nil, discardLog())
+	d.Retries, d.Backoff = 0, time.Millisecond
+	if err := d.Deliver(context.Background(), rule, Message{Site: "Example"}); err == nil {
+		t.Fatal("default client delivered to a loopback target")
 	}
 }
 

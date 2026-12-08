@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/philippdormann/umago/server/internal/database"
+	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/netguard"
 	"io"
 	"net"
 	"net/http"
@@ -16,8 +18,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/philippdormann/umago/server/internal/ids"
 )
 
 const (
@@ -29,7 +29,7 @@ const (
 )
 
 // ErrBlocked is returned for addresses the guard refuses.
-var ErrBlocked = errors.New("address not allowed")
+var ErrBlocked = netguard.ErrBlocked
 
 // Fetcher fetches icons.
 type Fetcher struct {
@@ -38,66 +38,13 @@ type Fetcher struct {
 	now    func() time.Time
 }
 
-// New returns a Fetcher with the SSRF-guarded transport.
+// New returns a Fetcher with the shared SSRF-guarded transport.
 func New(db *database.DB) *Fetcher {
-	dialer := &net.Dialer{Timeout: timeout}
-	transport := &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			ipList, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-			if err != nil {
-				return nil, err
-			}
-			for _, ip := range ipList {
-				if !allowed(ip.IP) {
-					return nil, fmt.Errorf("%w: %s resolves to %s", ErrBlocked, host, ip.IP)
-				}
-			}
-			// Dial the checked address, not the name, so DNS cannot swap it.
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ipList[0].IP.String(), port))
-		},
-		TLSHandshakeTimeout:   timeout,
-		ResponseHeaderTimeout: timeout,
-		DisableKeepAlives:     true,
-	}
-	return &Fetcher{db: db, now: time.Now, client: &http.Client{
-		Transport: transport,
-		Timeout:   timeout * 2,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 4 {
-				return errors.New("too many redirects")
-			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return ErrBlocked
-			}
-			return nil
-		},
-	}}
-}
-
-// allowed reports whether an IP is a public unicast address.
-func allowed(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return false
-	}
-	if v4 := ip.To4(); v4 != nil {
-		// Carrier-grade NAT and other reserved ranges.
-		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
-			return false
-		}
-		if v4[0] == 0 || v4[0] >= 240 {
-			return false
-		}
-	}
-	return true
+	return &Fetcher{db: db, now: time.Now, client: netguard.Client(timeout)}
 }
 
 // Allowed is exported for tests and for checking a host before fetching.
-func Allowed(ip net.IP) bool { return allowed(ip) }
+func Allowed(ip net.IP) bool { return netguard.Allowed(ip) }
 
 var linkRe = regexp.MustCompile(`(?is)<link\b[^>]*>`)
 var attrRe = regexp.MustCompile(`(?is)([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)

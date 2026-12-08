@@ -12,12 +12,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/netguard"
 	"github.com/philippdormann/umago/server/internal/secret"
 )
 
@@ -113,6 +116,10 @@ type Input struct {
 type Store struct {
 	db  *database.DB
 	box *secret.Box
+	// AllowPrivateTargets permits loopback, private and link-local webhook
+	// destinations for self-hosted setups. Off by default; the delivery
+	// client still refuses them unless this is set.
+	AllowPrivateTargets bool
 }
 
 // New returns a Store. A nil box stores secrets in plaintext, matching the
@@ -186,7 +193,7 @@ func (s *Store) scan(row interface{ Scan(...any) error }) (Rule, error) {
 
 // normalise validates in and applies defaults. When existing is not nil, an
 // empty URL or token keeps the stored secret.
-func normalise(in Input, existing *Rule) (Rule, error) {
+func (s *Store) normalise(in Input, existing *Rule) (Rule, error) {
 	r := Rule{}
 	if existing != nil {
 		r = *existing
@@ -220,8 +227,8 @@ func normalise(in Input, existing *Rule) (Rule, error) {
 		}
 	}
 	if r.URL != "" {
-		if len(r.URL) > maxTargetLen || !validTarget(r.URL) {
-			return r, fmt.Errorf("%w: url must be an absolute http(s) URL", ErrInvalid)
+		if len(r.URL) > maxTargetLen || !netguard.ValidTarget(r.URL) || !s.targetAllowed(r.URL) {
+			return r, fmt.Errorf("%w: url must be an absolute http(s) target with a public address (set UMAGO_NOTIFICATIONS_ALLOW_PRIVATE_TARGETS for internal destinations)", ErrInvalid)
 		}
 	}
 	if r.Token != "" && len(r.Token) > maxTargetLen {
@@ -319,9 +326,32 @@ func normalise(in Input, existing *Rule) (Rule, error) {
 	return r, nil
 }
 
-func validTarget(raw string) bool {
+// targetAllowed rejects non-public addresses when private targets are not
+// opted into. A failed DNS lookup is not fatal here: the delivery client
+// checks every connection again, including redirects.
+func (s *Store) targetAllowed(raw string) bool {
+	if s.AllowPrivateTargets {
+		return true
+	}
 	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	if err != nil {
+		return false
+	}
+	if ip := net.ParseIP(u.Hostname()); ip != nil {
+		return netguard.Allowed(ip)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, u.Hostname())
+	if err != nil || len(ips) == 0 {
+		return true
+	}
+	for _, candidate := range ips {
+		if !netguard.Allowed(candidate.IP) {
+			return false
+		}
+	}
+	return true
 }
 
 // scalar turns a filter or event property into the string stored in
@@ -349,7 +379,7 @@ func scalar(v any) string {
 
 // Create validates and stores a new rule for siteID.
 func (s *Store) Create(ctx context.Context, siteID string, in Input) (Rule, error) {
-	r, err := normalise(in, nil)
+	r, err := s.normalise(in, nil)
 	if err != nil {
 		return Rule{}, err
 	}
@@ -434,7 +464,7 @@ func (s *Store) Update(ctx context.Context, siteID, id string, in Input) (Rule, 
 	if err != nil {
 		return Rule{}, err
 	}
-	r, err := normalise(in, &old)
+	r, err := s.normalise(in, &old)
 	if err != nil {
 		return Rule{}, err
 	}

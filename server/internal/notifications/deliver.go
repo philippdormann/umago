@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/philippdormann/umago/server/internal/netguard"
 )
 
 const (
@@ -85,13 +87,16 @@ type cacheEntry struct {
 // Dispatcher matches events and rollup thresholds to rules and delivers
 // messages off the ingest path.
 type Dispatcher struct {
-	Store   *Store
-	Log     *slog.Logger
-	Client  Client // nil uses an http.Client with the configured timeout
-	Timeout time.Duration
-	Retries int
-	Backoff time.Duration
-	Workers int
+	Store  *Store
+	Log    *slog.Logger
+	Client Client // nil uses a guarded http.Client with the configured timeout
+	// AllowPrivateTargets keeps the default client unguarded for explicitly
+	// configured internal destinations.
+	AllowPrivateTargets bool
+	Timeout             time.Duration
+	Retries             int
+	Backoff             time.Duration
+	Workers             int
 
 	candidates chan Candidate
 	outgoing   chan delivery
@@ -104,8 +109,9 @@ type Dispatcher struct {
 
 // NewDispatcher returns a Dispatcher. Call Start before feeding candidates.
 func NewDispatcher(store *Store, log *slog.Logger) *Dispatcher {
+	allowPrivate := store != nil && store.AllowPrivateTargets
 	return &Dispatcher{
-		Store: store, Log: log, Client: &http.Client{},
+		Store: store, Log: log, AllowPrivateTargets: allowPrivate,
 		Timeout: defaultTimeout, Retries: defaultRetries, Backoff: defaultBackoff, Workers: defaultWorkers,
 		candidates: make(chan Candidate, candidateBuffer),
 		outgoing:   make(chan delivery, outgoingBuffer),
@@ -405,7 +411,11 @@ func (d *Dispatcher) sendOnce(ctx context.Context, target string, body []byte) e
 	req.Header.Set("User-Agent", "umago-notifications/1")
 	client := d.Client
 	if client == nil {
-		client = &http.Client{Timeout: d.timeout()}
+		if d.AllowPrivateTargets {
+			client = &http.Client{Timeout: d.timeout()}
+		} else {
+			client = netguard.Client(d.timeout())
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

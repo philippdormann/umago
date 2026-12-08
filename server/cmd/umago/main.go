@@ -101,6 +101,7 @@ func run() error {
 		return fmt.Errorf("UMAGO_ENCRYPTION_KEY: %w", err)
 	}
 	notificationStore := notifications.New(db, box)
+	notificationStore.AllowPrivateTargets = cfg.NotificationsAllowPrivateTargets
 	notifier := notifications.NewDispatcher(notificationStore, log)
 	googleStore := searchconsole.NewStore(db, box)
 	if box != nil {

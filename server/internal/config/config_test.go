@@ -150,6 +150,29 @@ func TestLoadMailReports(t *testing.T) {
 	}
 }
 
+func TestNotificationsPrivateTargets(t *testing.T) {
+	clearUmagoEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.NotificationsAllowPrivateTargets {
+		t.Fatal("private webhook targets should be off by default")
+	}
+	t.Setenv("UMAGO_NOTIFICATIONS_ALLOW_PRIVATE_TARGETS", "true")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.NotificationsAllowPrivateTargets {
+		t.Fatal("UMAGO_NOTIFICATIONS_ALLOW_PRIVATE_TARGETS=true should be honoured")
+	}
+	t.Setenv("UMAGO_NOTIFICATIONS_ALLOW_PRIVATE_TARGETS", "maybe")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load should reject a non-boolean private-target setting")
+	}
+}
+
 func TestEnvBool(t *testing.T) {
 	t.Setenv("UMAGO_TEST_BOOL", "")
 	if b, err := envBool("UMAGO_TEST_BOOL", true); err != nil || !b {

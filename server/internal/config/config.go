@@ -49,6 +49,11 @@ type Config struct {
 	// the MCP endpoint (/mcp). The admin login works there too.
 	MCPToken string
 
+	// NotificationsAllowPrivateTargets permits webhook rules to point at
+	// loopback, private or link-local addresses. Off by default so a rule
+	// cannot reach services on the server's own network.
+	NotificationsAllowPrivateTargets bool
+
 	// GoogleClientID and GoogleClientSecret are an OAuth client from Google
 	// Cloud. Both must be set to offer "Connect Google Search Console".
 	GoogleClientID     string
@@ -153,6 +158,11 @@ func Load() (Config, error) {
 		return c, err
 	}
 	c.TrustProxy = trustProxy
+	privateTargets, err := envBool("UMAGO_NOTIFICATIONS_ALLOW_PRIVATE_TARGETS", false)
+	if err != nil {
+		return c, err
+	}
+	c.NotificationsAllowPrivateTargets = privateTargets
 	if (c.AdminUser == "") != (c.AdminPassword == "") {
 		return c, fmt.Errorf("UMAGO_ADMIN_USER and UMAGO_ADMIN_PASSWORD must be set together")
 	}
