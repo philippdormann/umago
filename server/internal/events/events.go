@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"github.com/philippdormann/umago/server/internal/database"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/philippdormann/umago/server/internal/ids"
 )
@@ -94,6 +96,26 @@ type Event struct {
 func VisitorHash(salt, siteID, ip, ua string) string {
 	sum := sha256.Sum256([]byte(salt + "|" + siteID + "|" + ip + "|" + ua))
 	return hex.EncodeToString(sum[:8])
+}
+
+// MaxDistinctIDLen caps the site's own user id. It is the only user-supplied
+// identifier that reaches the rollups, so keeping it short bounds what one
+// field can carry past raw-event retention.
+const MaxDistinctIDLen = 50
+
+// DistinctID trims and caps a site-supplied user id without splitting a
+// UTF-8 rune. It does not hash: the id is the site's own and the dashboard
+// shows it back, so callers must already have made it pseudonymous.
+func DistinctID(raw string) string {
+	id := strings.TrimSpace(raw)
+	if len(id) <= MaxDistinctIDLen {
+		return id
+	}
+	n := MaxDistinctIDLen
+	for n > 0 && !utf8.RuneStart(id[n]) {
+		n--
+	}
+	return id[:n]
 }
 
 const (
