@@ -24,7 +24,8 @@ const (
 	maxHTML  = 256 << 10
 	maxIcon  = 64 << 10
 	timeout  = 4 * time.Second
-	negative = 7 * 24 * time.Hour // how long a failed lookup is remembered
+	negative = 7 * 24 * time.Hour  // how long a failed lookup is remembered
+	positive = 30 * 24 * time.Hour // how long a fetched icon is trusted
 )
 
 // ErrBlocked is returned for addresses the guard refuses.
@@ -141,13 +142,14 @@ func (f *Fetcher) get(ctx context.Context, rawURL string, limit int64) ([]byte, 
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, "", err
+		// The raw URL may carry query parameters; never echo it.
+		return nil, "", errors.New("invalid icon URL")
 	}
 	req.Header.Set("User-Agent", "Umago/1.0 (+https://github.com/philippdormann/umago; favicon fetcher)")
 	req.Header.Set("Accept", "image/*,text/html;q=0.8,*/*;q=0.5")
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", cleanFetchError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -161,6 +163,21 @@ func (f *Fetcher) get(ctx context.Context, rawURL string, limit int64) ([]byte, 
 		return nil, "", errors.New("too large")
 	}
 	return b, resp.Header.Get("Content-Type"), nil
+}
+
+// cleanFetchError strips *url.Error wrappers from a transport error. Their
+// messages embed the full request URL, query string included, and callers log
+// the error. Underlying network errors keep the host and port but no path or
+// query.
+func cleanFetchError(err error) error {
+	for i := 0; i < 4; i++ {
+		var ue *url.Error
+		if !errors.As(err, &ue) || ue.Err == nil {
+			break
+		}
+		err = ue.Err
+	}
+	return err
 }
 
 // ForDomain finds the best icon for a domain: the page's declared icons,
@@ -234,11 +251,14 @@ func (f *Fetcher) Cached(ctx context.Context, host string) ([]byte, string, erro
 	err := f.db.QueryRowContext(ctx, `SELECT data, type, fetched_at, failed FROM favicons WHERE host = ?`, host).Scan(&data, &ctype, &fetchedAt, &failed)
 	if err == nil {
 		at, _ := ids.Parse(fetchedAt)
-		fresh := f.now().Sub(at) < negative
-		if failed == 0 && len(data) > 0 {
-			return data, ctype, nil
+		ttl := positive
+		if failed != 0 {
+			ttl = negative
 		}
-		if fresh {
+		if f.now().Sub(at) < ttl {
+			if failed == 0 && len(data) > 0 {
+				return data, ctype, nil
+			}
 			return nil, "", errors.New("no icon")
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -260,4 +280,15 @@ func (f *Fetcher) Cached(ctx context.Context, host string) ([]byte, string, erro
 		return nil, "", ferr
 	}
 	return data, ctype, nil
+}
+
+// Prune deletes cache rows that have not been refreshed within the positive
+// TTL, so the table cannot grow without bound. It runs with the other
+// maintenance tasks.
+func (f *Fetcher) Prune(ctx context.Context) (int64, error) {
+	res, err := f.db.ExecContext(ctx, `DELETE FROM favicons WHERE fetched_at < ?`, ids.Format(f.now().Add(-positive)))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

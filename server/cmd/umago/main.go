@@ -170,6 +170,13 @@ func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *si
 			log.Info("prune.completed", "deleted", n)
 		}
 		_ = auth.NewSessionStore(db).Prune(ctx, time.Now())
+		if n, err := fetcher.Prune(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Error("favicon.prune_failed", "error", err.Error())
+			}
+		} else if n > 0 {
+			log.Info("favicon.prune_completed", "deleted", n)
+		}
 		stale, err := siteStore.StaleFavicons(ctx, ids.Format(time.Now().AddDate(0, 0, -7)))
 		if err != nil {
 			return
