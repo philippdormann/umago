@@ -104,7 +104,7 @@ func run() error {
 	}
 	srv := &api.Server{
 		DB: db, Log: log, Sites: siteStore, Settings: st, Writer: writer, Stats: stats.New(db),
-		Favicons: fetcher, Admin: admin, Web: web.Handler(), TrustProxy: true, MCPToken: cfg.MCPToken,
+		Favicons: fetcher, Admin: admin, Web: web.Handler(), TrustProxy: cfg.TrustProxy, MCPToken: cfg.MCPToken,
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db),
 		GeoIP: geoip.New(db, log),
 		Users: accounts, Keys: users.NewKeyStore(db), RetentionDays: cfg.RetentionDays, RetentionFromEnv: cfg.RetentionDaysSet, StartedAt: time.Now(), DatabasePath: cfg.DatabasePath, Google: google, Polar: polarSvc,
