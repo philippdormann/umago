@@ -171,7 +171,7 @@
       "get": {
         "tags": ["sites"],
         "summary": "List sites with 7-day cards and live counts",
-        "responses": { "200": { "description": "sites", "content": { "application/json": { "schema": { "type": "object", "properties": { "sites": { "type": "array", "items": { "$ref": "#/components/schemas/Site" } } } } } } } }
+        "responses": { "200": { "description": "sites and the all-sites rollup", "content": { "application/json": { "schema": { "type": "object", "properties": { "sites": { "type": "array", "items": { "$ref": "#/components/schemas/Site" } }, "all": { "$ref": "#/components/schemas/AllSites" } } } } } } }
       },
       "post": {
         "tags": ["sites"],
@@ -226,6 +226,18 @@
         "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "$ref": "#/components/parameters/Compare" }, { "$ref": "#/components/parameters/ShareQuery" }],
         "responses": {
           "200": { "description": "site, live count and summary", "content": { "application/json": { "schema": { "type": "object", "properties": { "site": { "$ref": "#/components/schemas/Site" }, "live": { "type": "integer" }, "stats": { "$ref": "#/components/schemas/Summary" } } } } } } ,
+          "400": { "description": "bad range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/v1/sites/{id}/activity": {
+      "get": {
+        "tags": ["analytics"],
+        "summary": "Weekday x hour activity heatmap",
+        "description": "168 UTC weekday/hour buckets from hourly_stats over the range (default 7d). Visitors are distinct within each hour; no raw events are read.",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Range" }],
+        "responses": {
+          "200": { "description": "activity grid", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Activity" } } } } ,
           "400": { "description": "bad range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
@@ -809,6 +821,40 @@
           "retention_days": { "type": "integer" },
           "prev_series": { "type": "array", "items": { "$ref": "#/components/schemas/Point" } },
           "prev_breakdowns": { "type": "object", "additionalProperties": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } }
+        }
+      },
+      "AllSites": {
+        "type": "object",
+        "description": "Visitors and page views summed across every visible site over the last 7 days and the 7 days before. Visitors are daily uniques summed per site and day.",
+        "properties": {
+          "from": { "type": "string", "format": "date-time" },
+          "to": { "type": "string", "format": "date-time" },
+          "totals": { "$ref": "#/components/schemas/Totals" },
+          "previous": { "$ref": "#/components/schemas/Totals" }
+        }
+      },
+      "ActivityCell": {
+        "type": "object",
+        "properties": {
+          "weekday": { "type": "integer", "minimum": 0, "maximum": 6, "description": "0 = Sunday" },
+          "hour": { "type": "integer", "minimum": 0, "maximum": 23, "description": "UTC hour" },
+          "visitors": { "type": "integer", "description": "distinct visitors in this hour" },
+          "pageviews": { "type": "integer" }
+        }
+      },
+      "Activity": {
+        "type": "object",
+        "properties": {
+          "range": { "type": "string" },
+          "from": { "type": "string", "format": "date-time" },
+          "to": { "type": "string", "format": "date-time" },
+          "days": { "type": "array", "items": { "type": "string" }, "description": "Sunday through Saturday" },
+          "cells": { "type": "array", "items": { "$ref": "#/components/schemas/ActivityCell" }, "description": "7*24 cells, weekday-major: index = weekday * 24 + hour" },
+          "total_visitors": { "type": "integer" },
+          "total_pageviews": { "type": "integer" },
+          "peak_visitors": { "type": "integer" },
+          "peak_weekday": { "type": "string" },
+          "peak_hour": { "type": "integer" }
         }
       },
       "Live": {

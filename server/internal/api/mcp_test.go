@@ -77,7 +77,7 @@ func TestMCPEndToEnd(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names[tl.Name] = true
 	}
-	for _, want := range []string{"list_sites", "overview", "site_stats", "breakdown", "search_terms", "revenue"} {
+	for _, want := range []string{"list_sites", "overview", "site_stats", "breakdown", "search_terms", "revenue", "activity"} {
 		if !names[want] {
 			t.Fatalf("tool %s missing: %v", want, names)
 		}

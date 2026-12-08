@@ -183,6 +183,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /api/v1/sites/{id}", s.adminAuth(s.updateSite))
 	mux.Handle("DELETE /api/v1/sites/{id}", s.adminAuth(s.deleteSite))
 	mux.Handle("GET /api/v1/sites/{id}/stats", s.adminAuth(s.siteStats))
+	mux.Handle("GET /api/v1/sites/{id}/activity", s.adminAuth(s.siteActivity))
 	mux.Handle("GET /api/v1/sites/{id}/breakdown", s.adminAuth(s.siteBreakdown))
 	mux.Handle("GET /api/v1/sites/{id}/live", s.adminAuth(s.siteLive))
 	mux.Handle("POST /api/v1/sites/{id}/refresh-favicon", s.adminAuth(s.refreshFavicon))
@@ -683,6 +684,7 @@ func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
 	s.freshen(r.Context())
 	now := s.Now()
 	out := make([]siteView, 0, len(list))
+	ids := make([]string, 0, len(list))
 	for _, st := range list {
 		card, err := s.Stats.Card(r.Context(), st.ID, now)
 		if err != nil {
@@ -691,8 +693,15 @@ func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
 		}
 		live, _ := s.Stats.LiveVisitors(r.Context(), st.ID, now)
 		out = append(out, siteView{Site: st, Card: card, Live: live})
+		ids = append(ids, st.ID)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sites": out})
+	from, to := stats.AllSitesWindow(now)
+	all, err := s.Stats.AllSites(r.Context(), ids, from, to)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sites": out, "all": all})
 }
 
 func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {

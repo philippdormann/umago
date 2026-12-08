@@ -47,7 +47,8 @@ func NewServer(st Stores, version string) *sdk.Server {
 		Instructions: "Umago is a self-hosted, cookieless web analytics service tracking the owner's websites. These tools are read-only. " +
 			"Ranges are 24h, 48h, 7d, 30d, 90d or 180d and always end now. Visitors are daily uniques (multi-day totals sum daily uniques); pageviews are raw counts. " +
 			"Every stats result includes a comparison with the equal window before it (delta_pct), a trend (second half of the window vs the first), and spikes (buckets far above the window's mean). " +
-			"Start with overview for all sites at once, then site_stats for detail, breakdown for full lists of pages, referrers, countries, devices, browsers, operating systems or events, and journey for the paths visits take through a site. " + "Sites can be referred to by id, name or domain. " +
+			"Start with overview for all sites at once, then site_stats for detail, breakdown for full lists of pages, referrers, countries, devices, browsers, operating systems or events, and journey for the paths visits take through a site. " +
+			"activity returns a weekday-by-hour heatmap from the hourly rollups (UTC), with the busiest cell named in peak_weekday and peak_hour. " + "Sites can be referred to by id, name or domain. " +
 			"site_stats and breakdown accept filters, a map of dimension to key, which narrows everything to the visitors who matched every entry (a visitor who arrived from google.com and then browsed three pages contributes all three under ref=google.com; an empty ref means direct). Filtered views are computed from raw events, which are kept only for the retention period, so the answer may carry truncated=true with retention_days and previous_unavailable=true; say so rather than presenting a cut-short window as the full range. " +
 			"search_terms lists the Google search queries that brought clicks and impressions, from Search Console; it is only populated for sites the owner has connected, and Google's data trails by two to three days. " +
 			"revenue gives Polar sales for a site: totals, the previous window, a series, revenue per visitor, and revenue attributed to first-touch referrer, source, campaign, landing page, country and product. Revenue is net of discounts and tax, less refunds, in minor units (cents, pence) of the given currency; refunds reduce the day the order was placed. " +
@@ -76,6 +77,8 @@ func NewServer(st Stores, version string) *sdk.Server {
 		Description: "Recent visits for one site, newest first: start, duration, pageviews, events, entry and exit pages, country, browser and device. Reads raw events, so it only reaches back as far as the retention period."}, t.sessions)
 	sdk.AddTool(s, &sdk.Tool{Name: "vitals", Title: "Web vitals", Annotations: ro,
 		Description: "Web Vitals percentiles (LCP, INP, CLS, FCP, TTFB) for one site plus the slowest paths by LCP p75. Empty unless the site's snippet runs with data-performance."}, t.vitals)
+	sdk.AddTool(s, &sdk.Tool{Name: "activity", Title: "Activity heatmap", Annotations: ro,
+		Description: "A weekday x hour heatmap for one site over a range (default 7d): visitors and page views per UTC hour from the hourly rollups, with the busiest cell in peak_weekday and peak_hour. Cells are ordered weekday-major, index = weekday * 24 + hour (Sunday = 0)."}, t.activity)
 	return s
 }
 
@@ -774,4 +777,35 @@ func (t *tools) vitals(ctx context.Context, _ *sdk.CallToolRequest, in VitalsIn)
 		return nil, VitalsOut{}, err
 	}
 	return nil, VitalsOut{Site: s.Name, Range: rng, Vitals: rep}, nil
+}
+
+// ---- activity ----
+
+type ActivityIn struct {
+	Site  string `json:"site" jsonschema:"site id, name or domain"`
+	Range string `json:"range,omitempty" jsonschema:"default 7d; 24h, 48h, 7d, 30d, 90d or 180d"`
+}
+
+type ActivityOut struct {
+	Site     string         `json:"site"`
+	Range    string         `json:"range"`
+	Activity stats.Activity `json:"activity" jsonschema:"weekday x hour grid from hourly rollups; hours are UTC, cells are weekday-major and peak_weekday/peak_hour mark the busiest cell"`
+}
+
+func (t *tools) activity(ctx context.Context, _ *sdk.CallToolRequest, in ActivityIn) (*sdk.CallToolResult, ActivityOut, error) {
+	s, err := t.resolve(ctx, in.Site)
+	if err != nil {
+		return nil, ActivityOut{}, err
+	}
+	rng, err := normRange(in.Range)
+	if err != nil {
+		return nil, ActivityOut{}, err
+	}
+	from, to, _ := stats.Window(rng, t.st.Now())
+	act, err := t.st.Stats.Activity(ctx, s.ID, from, to)
+	if err != nil {
+		return nil, ActivityOut{}, err
+	}
+	act.Range = rng
+	return nil, ActivityOut{Site: s.Name, Range: rng, Activity: act}, nil
 }

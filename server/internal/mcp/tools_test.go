@@ -8,6 +8,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/events"
 	"github.com/philippdormann/umago/server/internal/funnels"
+	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/sites"
 	"github.com/philippdormann/umago/server/internal/stats"
 	"io"
@@ -57,6 +58,12 @@ func TestNewTools(t *testing.T) {
 	}
 	if _, _, err := tl.funnel(ctx, nil, FunnelIn{Site: site.ID, Funnel: "nope", Range: "24h"}); err == nil {
 		t.Fatal("missing funnel should error")
+	}
+	if err := rollup.Day(ctx, db, site.ID, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, err := tl.activity(ctx, nil, ActivityIn{Site: site.ID}); err != nil || len(out.Activity.Cells) != 7*24 || out.Activity.TotalVisitors != 1 || out.Activity.PeakVisitors != 1 {
+		t.Fatalf("activity: %+v %v", out, err)
 	}
 }
 

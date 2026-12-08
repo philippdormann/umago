@@ -14,7 +14,7 @@
 
 A tiny, self-hosted web analytics service: visitors, page views, top pages, referrers, countries, devices and simple custom events. Not a product analytics platform.
 
-One Go binary, one database (SQLite by default, Postgres if you prefer), one Docker container. Sites add a cookieless snippet of about 1 KB. Sessions, funnels, journeys and web vitals are built in; there are no cohorts, heatmaps or session replay. No third-party services at runtime: favicons are fetched by Umago itself, the world map ships its own outlines, and brand icons are bundled.
+One Go binary, one database (SQLite by default, Postgres if you prefer), one Docker container. Sites add a cookieless snippet of about 1 KB. Sessions, funnels, journeys and web vitals are built in; there are no cohorts, click heatmaps (the activity heatmap shows when visits happen, not where visitors click) or session replay. No third-party services at runtime: favicons are fetched by Umago itself, the world map ships its own outlines, and brand icons are bundled.
 
 </p>
 
@@ -112,12 +112,13 @@ umago('download', { plan: 'pro', seats: 3 })
 
 ## Dashboard
 
-The index lists every site with its favicon, a 14-day sparkline and this week's visitors against last week's. Drag the grip to reorder.
+The index opens with an **All sites** rollup of visitors and page views over the last 7 days against the previous 7, then lists every site with its favicon, a 14-day sparkline and this week's visitors against last week's. Drag the grip to reorder.
 
 Per site:
 
 - **Visitors, visits, page views, views per visitor, bounce rate and average visit duration** with the change versus the previous equal window, over 24h, 48h, 7d, 30d, 90d, 180d or a custom range. **Compare** overlays the previous window on the chart.
 - **Chart**: hourly for short ranges, daily for long ones, with the dark tooltip on hover.
+- **Activity heatmap**: an expandable weekday × hour card under the chart, built from the hourly rollups (UTC). Hover or focus a cell for its visitor and page-view counts; the busiest slot is called out. Also available read-only as `GET /api/v1/sites/:id/activity` and the `activity` MCP tool.
 - **People in the last 30 minutes** with a per-minute strip. The Pages card shows who is online right now: `Pages · N online` in its title and per-page live visitors and views, refreshed every five seconds.
 - **Tabbed cards**: Pages with Entry and Exit; Sources as Referrer, Channel (Direct, Organic Search, Paid Ads, Social, Email, LLM, Referral), Source (`utm_source`, falling back to `?ref=` and `?source=`), Medium, Campaign, Content or Term; Paid ads as `gclid`, `fbclid`, `msclkid`, `ttclid`, `li_fat_id` or `twclid` click ids; Locations as Countries or Regions; Devices as Browsers, OS, Devices or Languages; titles and hosts; logged-in users; Events with per-event property breakdowns. The expand icon beside a title opens the full list with a filter box. Bars grow in when a tab changes.
 - **Sessions**: recent visits with length, pages, events and entry → exit.

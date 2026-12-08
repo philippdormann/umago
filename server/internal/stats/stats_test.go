@@ -46,6 +46,98 @@ func TestValidRange(t *testing.T) {
 	}
 }
 
+func TestAllSites(t *testing.T) {
+	db, err := database.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Date(2026, 3, 4, 15, 42, 0, 0, time.UTC)
+	s := New(db)
+	s.clock = func() time.Time { return now }
+	day := func(d string, site string, dim string, views, visitors int) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO daily_stats (site_id, day, dim, key, pageviews, visitors) VALUES (?, ?, ?, ?, ?, ?)`, site, d, dim, "", views, visitors); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Current window: 2026-02-26 .. 2026-03-05. Only total rows count.
+	day("2026-03-03", "site_a", "total", 10, 3)
+	day("2026-03-03", "site_b", "total", 5, 2)
+	day("2026-03-03", "site_a", "page", 99, 99)
+	day("2026-02-18", "site_a", "total", 99, 99) // before both windows
+	day("2026-03-05", "site_a", "total", 99, 99) // after the window
+	// Previous window: 2026-02-19 .. 2026-02-26.
+	day("2026-02-20", "site_a", "total", 4, 1)
+	day("2026-02-24", "site_b", "total", 2, 1)
+
+	from, to := AllSitesWindow(now)
+	got, err := s.AllSites(context.Background(), []string{"site_a", "site_b"}, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.From != "2026-02-26T00:00:00Z" || got.To != "2026-03-05T00:00:00Z" {
+		t.Fatalf("window: %+v", got)
+	}
+	if got.Totals.Pageviews != 15 || got.Totals.Visitors != 5 {
+		t.Fatalf("totals: %+v", got.Totals)
+	}
+	if got.Previous.Pageviews != 6 || got.Previous.Visitors != 2 {
+		t.Fatalf("previous: %+v", got.Previous)
+	}
+	empty, err := s.AllSites(context.Background(), nil, from, to)
+	if err != nil || empty.Totals.Pageviews != 0 || empty.Previous.Visitors != 0 {
+		t.Fatalf("no sites: %+v %v", empty, err)
+	}
+}
+
+func TestActivity(t *testing.T) {
+	db, err := database.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Date(2026, 3, 4, 15, 42, 0, 0, time.UTC)
+	s := New(db)
+	s.clock = func() time.Time { return now }
+	hour := func(key string, views, visitors int) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO hourly_stats (site_id, hour, pageviews, visitors) VALUES (?, ?, ?, ?)`, "site_a", key, views, visitors); err != nil {
+			t.Fatal(err)
+		}
+	}
+	from, to := AllSitesWindow(now)
+	hour("2026-02-26T00", 2, 1) // Thursday 00 UTC
+	hour("2026-03-03T14", 5, 3) // Tuesday 14 UTC
+	hour("2026-03-04T14", 8, 6) // Wednesday 14 UTC
+	hour("2026-02-25T14", 99, 99) // same weekday, previous window: excluded
+	hour("2026-03-05T00", 99, 99) // after the window: excluded
+
+	got, err := s.Activity(context.Background(), "site_a", from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Cells) != 7*24 || len(got.Days) != 7 || got.Days[3] != "Wed" {
+		t.Fatalf("grid: %+v", got)
+	}
+	if c := got.Cells[3*24+14]; c.Weekday != 3 || c.Hour != 14 || c.Visitors != 6 || c.Pageviews != 8 {
+		t.Fatalf("Wed 14: %+v", c)
+	}
+	if c := got.Cells[2*24+14]; c.Visitors != 3 || c.Pageviews != 5 {
+		t.Fatalf("Tue 14: %+v", c)
+	}
+	if c := got.Cells[4*24]; c.Visitors != 1 || c.Pageviews != 2 {
+		t.Fatalf("Thu 00: %+v", c)
+	}
+	if got.TotalVisitors != 10 || got.TotalPageviews != 15 || got.PeakVisitors != 6 || got.PeakWeekday != "Wed" || got.PeakHour != 14 {
+		t.Fatalf("totals/peak: %+v", got)
+	}
+	// One cell per weekday/hour: every other bucket stays zero.
+	if c := got.Cells[3*24+15]; c.Visitors != 0 || c.Pageviews != 0 {
+		t.Fatalf("empty neighbour: %+v", c)
+	}
+}
+
 func TestSessionsEntryExit(t *testing.T) {
 	db, err := database.Open(":memory:")
 	if err != nil {
@@ -71,7 +163,7 @@ func TestSessionsEntryExit(t *testing.T) {
 	hit("visit_a", 10, "pageview", "/b", "GB", "Chrome", "Desktop")
 	hit("visit_b", 20, "event", "/x", "US", "Safari", "Mobile")
 
-	rows, err := New(db).Sessions(context.Background(), "site_1", base.Add(-5*time.Minute), base.Add(time.Hour), 10)
+	rows, err := New(db).Sessions(context.Background(), "site_1", base.Add(-5*time.Minute), base.Add(time.Hour), 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

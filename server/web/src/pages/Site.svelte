@@ -1,6 +1,6 @@
 <script lang="ts">
   // Per-site dashboard: metrics, chart, breakdowns, world map, settings.
-  import { api, DEFAULT_RANGE, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
+  import { api, DEFAULT_RANGE, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
   import { setAccentOverride } from '../lib/accent'
   import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
   import { pageIn, panel } from '../lib/motion'
@@ -10,6 +10,7 @@
   import MetricStat from '../lib/ui/MetricStat.svelte'
   import BarList, { type BarRow } from '../lib/ui/BarList.svelte'
   import AreaChart from '../lib/ui/AreaChart.svelte'
+  import ActivityHeatmap from '../lib/ui/ActivityHeatmap.svelte'
   import Input from '../lib/ui/Input.svelte'
   import Button from '../lib/ui/Button.svelte'
   import Modal from '../lib/ui/Modal.svelte'
@@ -22,6 +23,10 @@
   let site = $state<Site | null>(null)
   let stats = $state<Summary | null>(null)
   let live = $state(0)
+  // Weekly activity heatmap: always the last 7 whole UTC days, independent of
+  // the chart range and rollup-only, so it ignores click-to-filter.
+  let activity = $state<Activity | null>(null)
+  let activityOpen = $state(false)
   // The dashboard opens on the range saved against the site. The first stats
   // call leaves the range out and the server answers with the one it used, so
   // learning the site's default costs no extra round trip.
@@ -531,6 +536,7 @@
       live = r.live
       error = ''
       document.title = `${r.site.name} · Umago`
+      api.activity(id).then((a) => (activity = a)).catch(() => (activity = null))
       if (!range) {
         range = isRange(r.stats.range) && r.stats.range !== 'custom' ? r.stats.range : DEFAULT_RANGE
         requested = windowKey() // this load already covered it
@@ -1043,6 +1049,23 @@
         <AreaChart series={stats.series} markers={stats.markers} bucket={stats.bucket} {range} revenue={hasFilters ? [] : revenueSeries} currency={revenue?.currency ?? ''} previous={compare && !hasFilters ? (stats.prev_series ?? []) : []} />
       </div>
 
+      {#if activity && !hasFilters}
+        <div class="activity-card">
+          <div class="activity-head">
+            <h2 class="card-title">Activity</h2>
+            <span class="hint">Weekday × hour · last 7 days · UTC</span>
+            <button type="button" class="plain" aria-expanded={activityOpen} onclick={() => (activityOpen = !activityOpen)}>{activityOpen ? 'Collapse' : 'Expand'}</button>
+          </div>
+          {#if activityOpen}
+            <div transition:panel><ActivityHeatmap {activity} /></div>
+          {:else}
+            <p class="activity-summary">
+              Busiest: {activity.peak_weekday ?? '—'} {String(activity.peak_hour).padStart(2, '0')}:00 UTC · {fmtNum(activity.peak_visitors)} visitors. {fmtNum(activity.total_visitors)} visitors in the window.
+            </p>
+          {/if}
+        </div>
+      {/if}
+
       <div class="grid">
         {#if revenue && !hasFilters}
           <div class="wide">
@@ -1441,6 +1464,10 @@
   .error-banner { display: flex; align-items: center; gap: 12px; border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-card); padding: 10px 14px; margin-bottom: 16px; background: var(--up-bg); }
   .error-text { font: var(--up-type-meta); color: var(--up-degraded-strong); }
   .chart-wrap { position: relative; min-width: 0; }
+  .activity-card { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-card); padding: 14px 16px; min-width: 0; }
+  .activity-head { display: flex; align-items: center; gap: 12px; }
+  .activity-head .plain { margin-left: auto; }
+  .activity-summary { font: var(--up-type-meta); color: var(--up-text-secondary); margin: 0; }
   .trunc-badge { position: absolute; top: 8px; right: 12px; z-index: 1; font: var(--up-type-small); color: var(--up-text-muted); background: var(--up-bg-hover); border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-pill); padding: 2px 10px; }
   .table-scroll { overflow-x: auto; }
   .table-scroll .table { min-width: 640px; }

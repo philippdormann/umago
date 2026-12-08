@@ -84,6 +84,36 @@ export interface SiteCard {
   spark: Point[]
 }
 
+/** Index rollup: every visible site over the last 7 days and the 7 before. */
+export interface AllSites {
+  from: string
+  to: string
+  totals: Totals
+  previous: Totals
+}
+
+/** One weekday/hour bucket of the activity heatmap. */
+export interface ActivityCell {
+  weekday: number // 0 = Sunday
+  hour: number // UTC, 0-23
+  visitors: number
+  pageviews: number
+}
+
+export interface Activity {
+  range: string
+  from: string
+  to: string
+  days: string[]
+  /** 7*24 cells, weekday-major: index = weekday * 24 + hour. */
+  cells: ActivityCell[]
+  total_visitors: number
+  total_pageviews: number
+  peak_visitors: number
+  peak_weekday?: string
+  peak_hour: number
+}
+
 export interface Site {
   id: string
   name: string
@@ -439,7 +469,7 @@ export const api = {
   deleteShare: (id: string, sid: string) => request<void>('DELETE', `/api/v1/sites/${id}/shares/${sid}`),
   publicShare: (slug: string, range?: string) => request<{ site: { name: string; domain: string }; live: number; stats: Summary }>('GET', `/api/v1/share/${slug}${range ? `?range=${range}` : ''}`),
 
-  sites: () => request<{ sites: Site[] }>('GET', '/api/v1/sites'),
+  sites: () => request<{ sites: Site[]; all: AllSites }>('GET', '/api/v1/sites'),
   site: (id: string) => request<Site>('GET', `/api/v1/sites/${id}`),
   createSite: (input: { name?: string; domain: string }) => request<Site>('POST', '/api/v1/sites', input),
   updateSite: (id: string, patch: Partial<Pick<Site, 'name' | 'domain' | 'home_country' | 'accent' | 'default_range' | 'owner_team_id'>>) => request<Site>('PATCH', `/api/v1/sites/${id}`, patch),
@@ -452,6 +482,8 @@ export const api = {
     return request<{ dim: Dim; range: Range; rows: Row[] }>('GET', `/api/v1/sites/${id}/breakdown?dim=${dim}&range=${range}&limit=500${extra}${filterQuery(filters)}`)
   },
   // An empty range asks the server for the site's own default; the answer says which it used.
+  /** Weekday x hour activity heatmap from hourly rollups; defaults to 7d. */
+  activity: (id: string, range?: Exclude<Range, 'custom'>) => request<Activity>('GET', `/api/v1/sites/${id}/activity${range ? `?range=${range}` : ''}`),
   stats: (id: string, range: Range | '', filters: Filters = {}, opts: { compare?: boolean; from?: string; to?: string } = {}) => {
     const extra = (range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : '') + (opts.compare ? '&compare=prev' : '')
     return request<{ site: Site; live: number; stats: Summary }>('GET', `/api/v1/sites/${id}/stats?range=${range}${extra}${filterQuery(filters)}`)

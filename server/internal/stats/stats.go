@@ -509,6 +509,135 @@ func (s *Store) Card(ctx context.Context, siteID string, now time.Time) (SiteCar
 	return c, nil
 }
 
+// AllSites is the index rollup: visitors and page views summed across every
+// visible site for a window and the equal window before it. Counts come from
+// daily total rollups, so no raw event is ever read.
+type AllSites struct {
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Totals   Totals `json:"totals"`
+	Previous Totals `json:"previous"` // the equal window before From
+}
+
+// allSitesBatch bounds the number of site ids in one query, well under
+// SQLite's parameter limit; larger installations are summed in batches.
+const allSitesBatch = 400
+
+// AllSitesWindow returns the seven whole UTC days used by the index rollup.
+func AllSitesWindow(now time.Time) (from, to time.Time) {
+	from, to, _ = Window("7d", now)
+	return from, to
+}
+
+// AllSites sums the daily total rollups of siteIDs over [from, to) and the
+// preceding window of the same length. Visitors are daily uniques, so a
+// visitor active on several sites counts once per site and day.
+func (s *Store) AllSites(ctx context.Context, siteIDs []string, from, to time.Time) (AllSites, error) {
+	out := AllSites{From: from.Format(time.RFC3339), To: to.Format(time.RFC3339)}
+	if len(siteIDs) == 0 {
+		return out, nil
+	}
+	span := to.Sub(from)
+	for _, w := range []struct {
+		from, to time.Time
+		into     *Totals
+	}{
+		{from, to, &out.Totals},
+		{from.Add(-span), from, &out.Previous},
+	} {
+		for start := 0; start < len(siteIDs); start += allSitesBatch {
+			end := min(start+allSitesBatch, len(siteIDs))
+			args := make([]any, 0, end-start+2)
+			for _, id := range siteIDs[start:end] {
+				args = append(args, id)
+			}
+			args = append(args, w.from.Format("2006-01-02"), w.to.Format("2006-01-02"))
+			q := `SELECT COALESCE(SUM(pageviews),0), COALESCE(SUM(visitors),0) FROM daily_stats
+				WHERE dim = 'total' AND site_id IN (` + strings.TrimSuffix(strings.Repeat("?,", end-start), ",") + `)
+				AND day >= ? AND day < ?`
+			var pageviews, visitors int
+			if err := s.db.QueryRowContext(ctx, q, args...).Scan(&pageviews, &visitors); err != nil {
+				return AllSites{}, err
+			}
+			w.into.Pageviews += pageviews
+			w.into.Visitors += visitors
+		}
+	}
+	return out, nil
+}
+
+// ActivityCell is one weekday/hour bucket of the activity heatmap. Hour is
+// the UTC hour; visitors are distinct within that hour, per hourly rollup.
+type ActivityCell struct {
+	Weekday   int `json:"weekday"` // 0 = Sunday, 6 = Saturday
+	Hour      int `json:"hour"`    // 0-23 UTC
+	Visitors  int `json:"visitors"`
+	Pageviews int `json:"pageviews"`
+}
+
+// Activity is a weekday x hour grid built from hourly_stats. Cells are
+// weekday-major: index weekday*24 + hour.
+type Activity struct {
+	Range          string         `json:"range"`
+	From           string         `json:"from"`
+	To             string         `json:"to"`
+	Days           []string       `json:"days"`  // Sunday..Saturday
+	Cells          []ActivityCell `json:"cells"` // 7*24, weekday-major
+	TotalVisitors  int            `json:"total_visitors"`
+	TotalPageviews int            `json:"total_pageviews"`
+	PeakVisitors   int            `json:"peak_visitors"`
+	PeakWeekday    string         `json:"peak_weekday,omitempty"`
+	PeakHour       int            `json:"peak_hour"`
+}
+
+var activityDays = []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+
+// Activity builds the weekday x hour heatmap for [from, to). It reads at most
+// one row per hour in the window from the hourly rollups, never raw events.
+func (s *Store) Activity(ctx context.Context, siteID string, from, to time.Time) (Activity, error) {
+	out := Activity{
+		Range: fmt.Sprintf("%dd", int(to.Sub(from)/(24*time.Hour))),
+		From:  from.Format(time.RFC3339), To: to.Format(time.RFC3339),
+		Days:  activityDays,
+		Cells: make([]ActivityCell, 7*24),
+	}
+	for i := range out.Cells {
+		out.Cells[i].Weekday, out.Cells[i].Hour = i/24, i%24
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT hour, pageviews, visitors FROM hourly_stats
+		WHERE site_id = ? AND hour >= ? AND hour < ?`,
+		siteID, from.Format("2006-01-02T15"), to.Format("2006-01-02T15"))
+	if err != nil {
+		return Activity{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var pageviews, visitors int
+		if err := rows.Scan(&key, &pageviews, &visitors); err != nil {
+			return Activity{}, err
+		}
+		t, err := time.Parse("2006-01-02T15", key)
+		if err != nil || t.Before(from) || !t.Before(to) {
+			continue // malformed or out-of-window bucket
+		}
+		c := &out.Cells[int(t.Weekday())*24+t.Hour()]
+		c.Visitors += visitors
+		c.Pageviews += pageviews
+		out.TotalVisitors += visitors
+		out.TotalPageviews += pageviews
+	}
+	if err := rows.Err(); err != nil {
+		return Activity{}, err
+	}
+	for _, c := range out.Cells {
+		if c.Visitors > out.PeakVisitors {
+			out.PeakVisitors, out.PeakWeekday, out.PeakHour = c.Visitors, activityDays[c.Weekday], c.Hour
+		}
+	}
+	return out, nil
+}
+
 // Live is the realtime picture: distinct visitors in the last five minutes,
 // by country, plus the most recent hits so the UI can animate arrivals.
 type Live struct {

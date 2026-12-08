@@ -1,6 +1,6 @@
 <script lang="ts">
   // Root index of tracked websites, with add form and tracking code.
-  import { api, siteIconURL, type Site } from '../lib/api'
+  import { api, siteIconURL, type AllSites, type Site } from '../lib/api'
   import { loadScriptName, setScriptName, snippetFor } from '../lib/script.svelte'
   import { confirmAction } from '../lib/confirm.svelte'
   import { fmtDelta, fmtNum } from '../lib/format'
@@ -16,6 +16,7 @@
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
 
   let sites = $state<Site[] | null>(null)
+  let rollup = $state<AllSites | null>(null)
   let error = $state('')
   let dismissed = $state(false)
   let newName = $state('')
@@ -30,7 +31,9 @@
 
   async function load() {
     try {
-      sites = (await api.sites()).sites
+      const r = await api.sites()
+      sites = r.sites
+      rollup = r.all ?? null
       error = ''
       dismissed = false
     } catch (e: any) {
@@ -117,14 +120,22 @@
   }
   const total = $derived((sites ?? []).reduce((a, s) => a + (s.card?.visitors ?? 0), 0))
   const live = $derived((sites ?? []).reduce((a, s) => a + (s.live ?? 0), 0))
+  const visitors = $derived(rollup ? rollup.totals.visitors : total)
+  const views = $derived(rollup?.totals.pageviews ?? 0)
+  const delta = $derived(rollup ? fmtDelta(rollup.totals.visitors, rollup.previous.visitors) : '')
 </script>
 
 <h1 class="sr-only">Websites</h1>
 {#if sites}
   <div class="summary">
     <span class="dot" style="background: {live > 0 ? 'var(--up-accent)' : 'var(--up-text-faint)'}"></span>
-    {sites.length} {sites.length === 1 ? 'website' : 'websites'} · {fmtNum(total)} visitors this week{#if live > 0}{' · '}{live} online now{/if}
+    {sites.length} {sites.length === 1 ? 'website' : 'websites'} · {fmtNum(visitors)} visitors · {fmtNum(views)} page views · last 7 days{#if live > 0}{' · '}{live} online now{/if}
   </div>
+  {#if rollup && rollup.previous.visitors > 0}
+    <div class="compare">
+      All sites: <span class="delta" class:neg={delta.startsWith('-')}>{delta || '0%'}</span> visitors vs the previous 7 days ({fmtNum(rollup.previous.visitors)} before · {fmtNum(rollup.previous.pageviews)} views)
+    </div>
+  {/if}
 
   <div class="list">
     {#each sites as s, i (s.id)}
@@ -274,7 +285,8 @@
 {/if}
 
 <style>
-  .summary { display: flex; align-items: center; gap: 8px; font: var(--up-type-status-line); color: var(--up-text-secondary); }
+  .summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: var(--up-type-status-line); color: var(--up-text-secondary); }
+  .compare { font: var(--up-type-status-line); color: var(--up-text-muted); padding-left: 16px; margin: 4px 0 8px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
   .list { display: flex; flex-direction: column; margin-top: -8px; }
   .item { position: relative; border-bottom: 1px solid var(--up-border-hairline); }

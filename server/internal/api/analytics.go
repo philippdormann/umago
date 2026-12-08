@@ -64,6 +64,35 @@ func (s *Server) siteStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"site": st, "live": live, "stats": sum})
 }
 
+// siteActivity builds the weekday x hour heatmap from hourly rollups. The
+// default window is seven whole UTC days; longer standard ranges are allowed
+// but each still returns one row per weekday/hour, never a raw-event scan.
+func (s *Server) siteActivity(w http.ResponseWriter, r *http.Request) {
+	st, err := s.Sites.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	rng := r.URL.Query().Get("range")
+	if rng == "" {
+		rng = "7d"
+	}
+	if !stats.ValidRange(rng) || rng == "custom" {
+		rangeError(w)
+		return
+	}
+	s.freshen(r.Context())
+	now := s.Now()
+	from, to, _ := stats.Window(rng, now)
+	act, err := s.Stats.Activity(r.Context(), st.ID, from, to)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	act.Range = rng
+	writeJSON(w, http.StatusOK, act)
+}
+
 func (s *Server) siteBreakdown(w http.ResponseWriter, r *http.Request) {
 	st, err := s.Sites.Get(r.Context(), r.PathValue("id"))
 	if err != nil {

@@ -21,11 +21,15 @@ type VisitRow struct {
 	Device    string `json:"device"`
 }
 
-// Sessions lists recent visits in [from, to), newest first. Reads raw
-// events, so it only reaches as far back as retention.
-func (s *Store) Sessions(ctx context.Context, siteID string, from, to time.Time, limit int) ([]VisitRow, error) {
+// Sessions lists one page of recent visits in [from, to), newest first,
+// skipping the first offset visits. Reads raw events, so it only reaches as
+// far back as retention.
+func (s *Store) Sessions(ctx context.Context, siteID string, from, to time.Time, limit, offset int) ([]VisitRow, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	// One query for the whole page: aggregate each visit in the window, rank
 	// its pageviews to find the entry (first) and exit (last) hit, and join
@@ -35,7 +39,7 @@ func (s *Store) Sessions(ctx context.Context, siteID string, from, to time.Time,
 				SUM(CASE WHEN kind = 'pageview' THEN 1 ELSE 0 END) AS pageviews,
 				SUM(CASE WHEN kind = 'event' THEN 1 ELSE 0 END) AS events
 			FROM events WHERE site_id = ? AND ts >= ? AND ts < ? AND visit_id != ''
-			GROUP BY visit_id ORDER BY MAX(ts) DESC LIMIT ?
+			GROUP BY visit_id ORDER BY MAX(ts) DESC LIMIT ? OFFSET ?
 		), ranked AS (
 			SELECT e.visit_id, e.path, e.country, e.browser, e.device,
 				ROW_NUMBER() OVER (PARTITION BY e.visit_id ORDER BY e.ts, e.id) AS entry_rank,
@@ -48,7 +52,7 @@ func (s *Store) Sessions(ctx context.Context, siteID string, from, to time.Time,
 		FROM visits v
 		LEFT JOIN ranked en ON en.visit_id = v.visit_id AND en.entry_rank = 1
 		LEFT JOIN ranked ex ON ex.visit_id = v.visit_id AND ex.exit_rank = 1`,
-		siteID, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), limit, siteID)
+		siteID, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), limit, offset, siteID)
 	if err != nil {
 		return nil, err
 	}
