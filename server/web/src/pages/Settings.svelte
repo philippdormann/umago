@@ -1,6 +1,6 @@
 <script lang="ts">
-  // General settings: overview, appearance, security, users, teams, keys, MCP and API tokens, retention, location, export.
-  import { api, type APIKey, type GeneralSettings, type GeoIPStatus, type Member, type Status, type Team, type Token, type User } from '../lib/api'
+  // General settings: overview, appearance, security, users, teams, keys, MCP and API tokens, retention, location, data export and import.
+  import { api, IMPORT_FORMATS, type APIKey, type GeneralSettings, type GeoIPStatus, type ImportFormat, type ImportJob, type ImportPreview, type Member, type Site, type Status, type Team, type Token, type User } from '../lib/api'
   import { fmtAgo, fmtExact, fmtNum } from '../lib/format'
   import { isHex, setBaseAccent } from '../lib/accent'
   import { panel, reorder } from '../lib/motion'
@@ -78,6 +78,16 @@
   let totpCode = $state('')
   let backupCodes = $state<string[]>([])
   let totpPassword = $state('')
+  // Data import: dry-run preview and background job progress.
+  let sites = $state<Site[]>([])
+  let importSite = $state('')
+  let importFormat = $state<ImportFormat>('umami')
+  let importFile = $state<File | null>(null)
+  let importPreview = $state<ImportPreview | null>(null)
+  let importJob = $state<ImportJob | null>(null)
+  let importJobs = $state<ImportJob[]>([])
+  let importBusy = $state(false)
+  let importTimer: ReturnType<typeof setInterval> | null = null
   // Optional GeoIP location (admins only; the endpoints 403 otherwise).
   let geoip = $state<GeoIPStatus | null>(null)
   let geoKey = $state('')
@@ -110,11 +120,14 @@
     try {
       const meRes = await api.me().catch(() => null)
       me = meRes ?? {}
-      const [st, g, tk] = await Promise.all([api.status(), api.settings(), api.tokens()])
+      const [st, g, tk, sl, il] = await Promise.all([api.status(), api.settings(), api.tokens(), api.sites().catch(() => null), api.imports().catch(() => null)])
       status = st
       settings = g
       tokens = tk.tokens
       envToken = tk.env_token_set
+      sites = sl?.sites ?? []
+      importJobs = il?.jobs ?? []
+      if (!importSite && sites.length) importSite = sites[0].id
       const [tp, ks] = await Promise.all([api.totpStatus().catch(() => null), api.keys().catch(() => null)])
       if (tp) totpOn = tp.enabled
       if (ks) keys = ks.keys
@@ -238,6 +251,69 @@
         error = ''
       })
       .catch((e: any) => (error = e.message))
+  }
+  function trackImport(id: string) {
+    if (importTimer) clearInterval(importTimer)
+    importTimer = setInterval(() => {
+      api
+        .importJob(id)
+        .then((j) => {
+          importJob = j
+          importJobs = [j, ...importJobs.filter((x) => x.id !== j.id)].slice(0, 10)
+          if (j.status === 'complete' || j.status === 'failed') {
+            if (importTimer) clearInterval(importTimer)
+            importTimer = null
+            if (j.status === 'failed') error = j.error || 'Import failed'
+          }
+        })
+        .catch((e: any) => {
+          error = e.message
+          if (importTimer) clearInterval(importTimer)
+          importTimer = null
+        })
+    }, 800)
+  }
+  $effect(() => () => {
+    if (importTimer) clearInterval(importTimer)
+  })
+  async function previewImport() {
+    if (!importFile || !importSite) {
+      error = 'Choose a site and an export file first.'
+      return
+    }
+    importBusy = true
+    error = ''
+    try {
+      importPreview = await api.previewImport(importFile, importSite, importFormat)
+      importJob = null
+    } catch (e: any) {
+      error = e.message
+      importPreview = null
+    } finally {
+      importBusy = false
+    }
+  }
+  async function startImport() {
+    if (!importFile || !importSite) {
+      error = 'Choose a site and an export file first.'
+      return
+    }
+    importBusy = true
+    error = ''
+    try {
+      const job = await api.startImport(importFile, importSite, importFormat)
+      importJob = job
+      importJobs = [job, ...importJobs.filter((x) => x.id !== job.id)].slice(0, 10)
+      trackImport(job.id)
+    } catch (e: any) {
+      error = e.message
+    } finally {
+      importBusy = false
+    }
+  }
+  function importFileName(job: ImportJob) {
+    const site = sites.find((s) => s.id === job.site_id)
+    return `${job.filename || job.format} → ${site?.domain ?? job.site_id}`
   }
   async function revoke(t: Token) {
     const ok = await confirmAction({
@@ -507,6 +583,52 @@
         <div class="label">Ingest</div>
         <div class="hint">{fmtNum(status.written)} events written since start{#if status.dropped > 0} · <span class="bad">{status.dropped} dropped when the queue was full</span>{/if}</div>
       </div>
+    </div>
+    <div class="import-block">
+      <div class="label">Import</div>
+      <div class="hint">JSON, CSV, JSON Lines and ZIP exports from Umami, Plausible, SimpleAnalytics and GoatCounter. Up to 100 MB and 100,000 rows per file; rows outside the site's domain are skipped. Re-importing a file never duplicates events.</div>
+      <div class="import-form">
+        <select aria-label="Import into site" value={importSite} onchange={(e) => (importSite = e.currentTarget.value)}>
+          {#each sites as s (s.id)}<option value={s.id}>{s.domain}</option>{/each}
+        </select>
+        <select aria-label="Source format" value={importFormat} onchange={(e) => (importFormat = e.currentTarget.value as ImportFormat)}>
+          {#each IMPORT_FORMATS as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
+        </select>
+        <input type="file" aria-label="Export file" accept=".json,.csv,.tsv,.ndjson,.jsonl,.zip" onchange={(e) => (importFile = e.currentTarget.files?.[0] ?? null)} />
+        <Button variant="secondary" size="sm" disabled={importBusy || !importFile || !importSite} onclick={previewImport}>Preview</Button>
+        <Button size="sm" disabled={importBusy || !importFile || !importSite} onclick={startImport}>Import</Button>
+      </div>
+      {#if importPreview}
+        <div class="import-result">
+          <div class="hint">{importPreview.rows} rows · {importPreview.events} events · {importPreview.skipped} skipped{#if importPreview.from} · {importPreview.from} → {importPreview.to}{/if}{#if importPreview.truncated} · capped at 100,000 rows{/if}</div>
+          {#if importPreview.duplicate}<div class="hint">This exact file was already imported into this site; starting again reuses the existing job.</div>{/if}
+          {#if importPreview.sample.length}
+            <div class="sample">
+              {#each importPreview.sample as s, i (i)}
+                <div class="sample-row"><span class="mono">{s.at.slice(0, 10)}</span><span>{s.kind}{s.name ? ` · ${s.name}` : ''}</span><span class="mono">{s.path}</span><span>{s.country || '—'}</span></div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
+      {#if importJob}
+        <div class="import-job">
+          <div class="hint">{importJob.status}: {importJob.rows_processed}/{importJob.rows_total || '…'} rows · {importJob.events_inserted} inserted · {importJob.events_duplicate} duplicates · {importJob.rows_skipped} skipped</div>
+          <div class="progress"><div class="progress-bar" style={`width:${importJob.rows_total ? Math.min(100, Math.round((importJob.rows_processed / importJob.rows_total) * 100)) : 100}%`}></div></div>
+        </div>
+      {/if}
+      {#if importJobs.length}
+        <div class="import-history">
+          {#each importJobs as j (j.id)}
+            <div class="row">
+              <div class="text">
+                <div class="name">{importFileName(j)}</div>
+                <div class="hint">{j.status}{j.error ? ` · ${j.error}` : ''} · {j.events_inserted} inserted / {j.events_duplicate} duplicates</div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
     </div>
   </section>
       </div>
@@ -907,6 +1029,14 @@
   .tab-stack { display: flex; flex-direction: column; gap: 36px; }
   .setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 0; border-bottom: 1px solid var(--up-border-hairline); }
   .setting:last-child { border-bottom: none; }
+  .import-block { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--up-border-hairline); }
+  .import-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .import-form select, .import-form input[type='file'] { font: var(--up-type-meta); color: var(--up-ink); background: var(--up-bg); border: 1px solid var(--up-control-border); border-radius: var(--up-radius-control); height: 34px; padding: 0 8px; max-width: 100%; }
+  .import-form input[type='file'] { font-size: 11px; }
+  .sample { display: flex; flex-direction: column; gap: 4px; }
+  .sample-row { display: grid; grid-template-columns: 100px 130px 1fr 40px; gap: 8px; font: var(--up-type-meta); color: var(--up-text-secondary); }
+  .progress { height: 6px; background: var(--up-bg-hover); border-radius: 999px; overflow: hidden; }
+  .progress-bar { height: 100%; background: var(--up-accent); transition: width 200ms ease-out; }
   .text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .label { font: var(--up-type-setting); }
   .name { font: var(--up-type-row-title); }

@@ -89,6 +89,10 @@ type Event struct {
 	// Raw, when set, is the unparsed request input the writer enriches
 	// before writing.
 	Raw *RawHit
+	// ImportKey is set only by the import path. The unique (site_id,
+	// import_key) index makes replaying an export a no-op. Live events
+	// leave it empty.
+	ImportKey string
 }
 
 // VisitorHash derives the day-scoped anonymous visitor id. The IP and user

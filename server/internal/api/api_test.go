@@ -19,6 +19,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/favicons"
 	"github.com/philippdormann/umago/server/internal/funnels"
 	"github.com/philippdormann/umago/server/internal/geoip"
+	"github.com/philippdormann/umago/server/internal/imports"
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/links"
 	"github.com/philippdormann/umago/server/internal/polar"
@@ -48,6 +49,7 @@ func newServer(t *testing.T, user, pass string) *Server {
 		Polar:       polar.NewService(polar.NewStore(db), polar.NewClient(), log),
 	}
 	s.Writer.Enrich = s.EnrichBatch
+	s.Imports = imports.New(db, s.Settings, log)
 	return s
 }
 

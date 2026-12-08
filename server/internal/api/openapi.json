@@ -14,6 +14,7 @@
     { "name": "analytics", "description": "Stats, breakdowns, events, vitals, sessions, funnels, journeys." },
     { "name": "integrations", "description": "Google Search Console, Polar revenue, links, shares." },
     { "name": "admin", "description": "Status, settings, tokens, keys, users, teams, export." },
+    { "name": "imports", "description": "Dry-run preview and background jobs for analytics exports." },
     { "name": "mcp", "description": "Read-only Model Context Protocol endpoint (Streamable HTTP)." }
   ],
   "paths": {
@@ -791,6 +792,49 @@
         "responses": { "200": { "description": "export file", "content": { "application/json": { "schema": { "type": "object" } } } } }
       }
     },
+    "/api/v1/imports": {
+      "get": {
+        "tags": ["imports"],
+        "summary": "Recent import jobs",
+        "description": "Newest first, at most 50. Jobs report queued/running/complete/failed plus row, insert, duplicate and skip counters.",
+        "responses": { "200": { "description": "jobs", "content": { "application/json": { "schema": { "type": "object", "properties": { "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/ImportJob" } } } } } } } }
+      },
+      "post": {
+        "tags": ["imports"],
+        "summary": "Start a background import",
+        "description": "Multipart file (JSON, CSV, ZIP or JSON Lines, up to 100 MB, 100,000 rows), site_id and format. Sends 202 immediately; poll /api/v1/imports/{id} for progress. Replaying the same file into the same site returns the existing completed job; an import_key per event prevents duplicates even when the file changes cosmetically.",
+        "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": { "type": "object", "required": ["file", "site_id", "format"], "properties": { "file": { "type": "string", "format": "binary" }, "site_id": { "type": "string" }, "format": { "type": "string", "enum": ["umami", "plausible", "simpleanalytics", "goatcounter"] } } } } } },
+        "responses": {
+          "202": { "description": "job accepted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportJob" } } } },
+          "413": { "description": "upload too large", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "422": { "description": "invalid site or format, or no data rows", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/v1/imports/preview": {
+      "post": {
+        "tags": ["imports"],
+        "summary": "Dry-run an export without writing",
+        "description": "Streams and maps the same multipart upload the import uses, returning counts, the date range and a small event sample. duplicate=true means this exact file was already imported into this site.",
+        "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": { "type": "object", "required": ["file", "site_id", "format"], "properties": { "file": { "type": "string", "format": "binary" }, "site_id": { "type": "string" }, "format": { "type": "string", "enum": ["umami", "plausible", "simpleanalytics", "goatcounter"] } } } } } },
+        "responses": {
+          "200": { "description": "preview", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportPreview" } } } },
+          "413": { "description": "upload too large", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "422": { "description": "invalid site or format", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/v1/imports/{id}": {
+      "get": {
+        "tags": ["imports"],
+        "summary": "Import job status and progress",
+        "parameters": [{ "$ref": "#/components/parameters/ImportId" }],
+        "responses": {
+          "200": { "description": "job", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportJob" } } } },
+          "404": { "description": "no such job", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "tags": ["admin"],
@@ -822,6 +866,7 @@
       "UserId": { "name": "uid", "in": "path", "required": true, "schema": { "type": "string" } },
       "TeamId": { "name": "tid", "in": "path", "required": true, "schema": { "type": "string" } },
       "TokenId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "ImportId": { "name": "id", "in": "path", "required": true, "description": "Import job id.", "schema": { "type": "string" } },
       "Slug": { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
       "ShareSlug": { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
       "ShareQuery": { "name": "share", "in": "query", "description": "Public share slug: read-only access to this site's GET endpoints.", "schema": { "type": "string" } },
@@ -964,7 +1009,45 @@
       "JourneyReport": { "type": "object", "properties": { "steps": { "type": "integer" }, "visits": { "type": "integer" }, "paths": { "type": "array", "items": { "type": "object", "properties": { "pages": { "type": "array", "items": { "type": "string" } }, "visits": { "type": "integer" }, "rate": { "type": "number" } } } }, "step_pages": { "type": "array", "items": { "type": "array", "items": { "type": "object", "properties": { "page": { "type": "string" }, "visits": { "type": "integer" } } } } }, "transitions": { "type": "array", "items": { "type": "object", "properties": { "step": { "type": "integer" }, "from": { "type": "string" }, "to": { "type": "string" }, "visits": { "type": "integer" } } } }, "truncated": { "type": "boolean" } } },
       "GeoIPConfig": { "type": "object", "properties": { "mode": { "type": "string" }, "mode_from_env": { "type": "boolean" }, "source": { "type": "string" }, "source_from_env": { "type": "boolean" }, "has_maxmind_key": { "type": "boolean" }, "key_from_env": { "type": "boolean" }, "edition": { "type": "string" }, "build_date": { "type": "string" }, "size_bytes": { "type": "integer" }, "has_data": { "type": "boolean" }, "sync_error": { "type": "string" }, "synced_at": { "type": "string" }, "file_path": { "type": "string" } } },
       "GeneralSettings": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "mcp_enabled": { "type": "boolean" }, "retention_days": { "type": "integer" }, "retention_from_env": { "type": "boolean" }, "rollup_retention_days": { "type": "integer" } } },
-      "GeneralSettingsPatch": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "mcp_enabled": { "type": "boolean" }, "retention_days": { "type": "integer", "minimum": 2, "maximum": 90 }, "rollup_retention_days": { "type": "integer", "minimum": 30, "maximum": 3650 } } }
+      "GeneralSettingsPatch": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "mcp_enabled": { "type": "boolean" }, "retention_days": { "type": "integer", "minimum": 2, "maximum": 90 }, "rollup_retention_days": { "type": "integer", "minimum": 30, "maximum": 3650 } } },
+      "ImportJob": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "site_id": { "type": "string" },
+          "format": { "type": "string", "enum": ["umami", "plausible", "simpleanalytics", "goatcounter"] },
+          "filename": { "type": "string" },
+          "fingerprint": { "type": "string", "description": "Hash of site, format and file bytes." },
+          "status": { "type": "string", "enum": ["queued", "running", "complete", "failed"] },
+          "rows_total": { "type": "integer" },
+          "rows_processed": { "type": "integer" },
+          "events_inserted": { "type": "integer" },
+          "events_duplicate": { "type": "integer" },
+          "rows_skipped": { "type": "integer" },
+          "error": { "type": "string" },
+          "created_at": { "type": "string" },
+          "updated_at": { "type": "string" },
+          "finished_at": { "type": "string" }
+        }
+      },
+      "ImportPreview": {
+        "type": "object",
+        "properties": {
+          "site_id": { "type": "string" },
+          "format": { "type": "string" },
+          "format_label": { "type": "string" },
+          "filename": { "type": "string" },
+          "fingerprint": { "type": "string" },
+          "rows": { "type": "integer" },
+          "events": { "type": "integer" },
+          "skipped": { "type": "integer" },
+          "truncated": { "type": "boolean" },
+          "duplicate": { "type": "boolean" },
+          "sample": { "type": "array", "items": { "type": "object", "properties": { "at": { "type": "string" }, "kind": { "type": "string" }, "name": { "type": "string" }, "path": { "type": "string" }, "host": { "type": "string" }, "title": { "type": "string" }, "country": { "type": "string" }, "visitor": { "type": "string" } } } },
+          "from": { "type": "string", "description": "Earliest UTC day in the file." },
+          "to": { "type": "string", "description": "Latest UTC day in the file." }
+        }
+      }
     }
   },
   "security": [{ "cookieAuth": [] }, { "basicAuth": [] }, { "bearerAuth": [] }]

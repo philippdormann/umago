@@ -431,6 +431,80 @@ export interface GeoIPStatus {
   file_path: string
 }
 
+// Data import: export files are previewed, then imported by a background job.
+export type ImportFormat = 'umami' | 'plausible' | 'simpleanalytics' | 'goatcounter'
+export const IMPORT_FORMATS: { id: ImportFormat; label: string }[] = [
+  { id: 'umami', label: 'Umami' },
+  { id: 'plausible', label: 'Plausible' },
+  { id: 'simpleanalytics', label: 'SimpleAnalytics' },
+  { id: 'goatcounter', label: 'GoatCounter' },
+]
+
+export interface ImportPreviewRow {
+  at: string
+  kind: string
+  name: string
+  path: string
+  host: string
+  title: string
+  country: string
+  visitor: string
+}
+
+export interface ImportPreview {
+  site_id: string
+  format: string
+  format_label: string
+  filename: string
+  fingerprint: string
+  rows: number
+  events: number
+  skipped: number
+  truncated: boolean
+  duplicate: boolean
+  sample: ImportPreviewRow[]
+  from: string
+  to: string
+}
+
+export interface ImportJob {
+  id: string
+  site_id: string
+  format: string
+  filename: string
+  fingerprint: string
+  status: 'queued' | 'running' | 'complete' | 'failed'
+  rows_total: number
+  rows_processed: number
+  events_inserted: number
+  events_duplicate: number
+  rows_skipped: number
+  error: string
+  created_at: string
+  updated_at: string
+  finished_at: string
+}
+
+async function uploadImport<T>(path: string, file: File, site_id: string, format: ImportFormat): Promise<T> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('site_id', site_id)
+  form.append('format', format)
+  const res = await fetch(path, { method: 'POST', body: form })
+  const text = await res.text()
+  let parsed: any = null
+  try {
+    parsed = text ? JSON.parse(text) : null
+  } catch {
+    parsed = null
+  }
+  if (!res.ok) {
+    if (res.status === 401 && parsed?.error === 'login_required') onLoginRequired?.()
+    throw new ApiError(res.status, parsed?.error ?? 'error', parsed?.message ?? `Request failed (${res.status})`)
+  }
+  return parsed as T
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -564,6 +638,11 @@ export const api = {
   createToken: (name: string) => request<{ token: Token; secret: string }>('POST', '/api/v1/tokens', { name }),
   deleteToken: (id: string) => request<void>('DELETE', `/api/v1/tokens/${id}`),
   rollup: () => request<void>('POST', '/api/v1/rollup'),
+
+  previewImport: (file: File, site_id: string, format: ImportFormat) => uploadImport<ImportPreview>('/api/v1/imports/preview', file, site_id, format),
+  startImport: (file: File, site_id: string, format: ImportFormat) => uploadImport<ImportJob>('/api/v1/imports', file, site_id, format),
+  imports: () => request<{ jobs: ImportJob[] }>('GET', '/api/v1/imports'),
+  importJob: (id: string) => request<ImportJob>('GET', `/api/v1/imports/${encodeURIComponent(id)}`),
 
   geoip: () => request<GeoIPStatus>('GET', '/api/v1/geoip'),
   updateGeoip: (patch: { mode?: string; source?: string; maxmind_key?: string }) => request<GeoIPStatus>('PUT', '/api/v1/geoip', patch),

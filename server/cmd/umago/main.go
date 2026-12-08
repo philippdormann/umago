@@ -24,6 +24,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/funnels"
 	"github.com/philippdormann/umago/server/internal/geoip"
 	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/imports"
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/links"
 	"github.com/philippdormann/umago/server/internal/mail"
@@ -141,6 +142,10 @@ func run() error {
 		ScriptNames:  cfg.ScriptNames,
 		PropsOptions: events.PropsOptions{MaxBytes: cfg.PropsMaxBytes, AllowedKeys: cfg.PropsAllowedKeys},
 	}
+	importsSvc := imports.New(db, st, log)
+	importsSvc.PropsOptions = srv.PropsOptions
+	srv.Imports = importsSvc
+
 	srv.GeoIP.FilePath = cfg.GeoIPPath
 	srv.GeoIP.Mode, srv.GeoIP.ModeSet = cfg.GeoIPMode, cfg.GeoIPModeSet
 	srv.GeoIP.Source, srv.GeoIP.SourceSet = cfg.GeoIPSource, cfg.GeoIPSourceSet

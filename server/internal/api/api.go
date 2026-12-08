@@ -27,6 +27,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/favicons"
 	"github.com/philippdormann/umago/server/internal/funnels"
 	"github.com/philippdormann/umago/server/internal/geoip"
+	"github.com/philippdormann/umago/server/internal/imports"
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/links"
 	"github.com/philippdormann/umago/server/internal/mail"
@@ -85,6 +86,8 @@ type Server struct {
 	Polar *polar.Service
 	// Mail stores per-site report settings and renders scheduled reports.
 	Mail *mail.Store
+	// Imports maps external analytics exports into raw events.
+	Imports *imports.Service
 	// Retention defaults and whether the environment pins them.
 	RetentionDays    int
 	RetentionFromEnv bool
@@ -253,6 +256,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/sites/{id}/shares/{sid}", s.adminAuth(s.deleteShare))
 	mux.Handle("POST /api/v1/rollup", s.adminAuth(s.rollupNow))
 	mux.Handle("GET /api/v1/export", s.adminAuth(s.export))
+	mux.Handle("POST /api/v1/imports/preview", s.adminAuth(s.importPreview))
+	mux.Handle("POST /api/v1/imports", s.adminAuth(s.importCreate))
+	mux.Handle("GET /api/v1/imports", s.adminAuth(s.importsList))
+	mux.Handle("GET /api/v1/imports/{id}", s.adminAuth(s.importGet))
 	mux.Handle("GET /api/v1/geoip", s.adminAuth(s.geoipGet))
 	mux.Handle("PUT /api/v1/geoip", s.adminAuth(s.geoipUpdate))
 	mux.Handle("POST /api/v1/geoip/refresh", s.adminAuth(s.geoipRefresh))

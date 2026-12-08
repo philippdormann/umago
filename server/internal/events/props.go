@@ -59,6 +59,24 @@ func flattenProps(v map[string]any) []prop {
 	return out
 }
 
+// FlatProp is one property row ready to be stored in event_data.
+type FlatProp struct {
+	Key  string
+	SVal string
+	NVal *float64
+}
+
+// FlattenProps applies the storage limits to a property map. It exposes the
+// same flattening the writer uses so other writers (imports) stay consistent.
+func FlattenProps(v map[string]any) []FlatProp {
+	flat := flattenProps(v)
+	out := make([]FlatProp, 0, len(flat))
+	for _, p := range flat {
+		out = append(out, FlatProp{Key: p.key, SVal: p.sval, NVal: p.nval})
+	}
+	return out
+}
+
 func propValue(key string, v any, depth int) []prop {
 	switch t := v.(type) {
 	case nil:

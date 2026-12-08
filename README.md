@@ -40,7 +40,7 @@ The snippet posts one small JSON body per page view (site id, URL, referrer, scr
 
 | Part | Where |
 | --- | --- |
-| Go server (collect endpoint, batched writer, rollups, favicons, MCP, embedded web UI) | `server/` |
+| Go server (collect endpoint, batched writer, rollups, data import, favicons, MCP, embedded web UI) | `server/` |
 | Web UI (Svelte 5, Tailwind, shadcn-svelte, MapLibre, built into the binary) | `server/web/` |
 | Tracking snippet (served at `/umago.js`) | `server/internal/api/umago.js` |
 
@@ -164,7 +164,13 @@ The gear in the header opens `/settings`:
 - **Retention**: 2 to 90 days for raw events, unless `UMAGO_RETENTION_DAYS` pins it.
 - **Email reports** (per site): schedule (off, weekly, monthly or both) and recipients; see [Email reports](#email-reports).
 - **Location** (admins): optional GeoIP detail (`off`/`country`/`city`), database source (DB-IP Lite or MaxMind GeoLite2 with key), refresh-now, `.mmdb` upload, and stored-database status, plus a status line spelling out whether lookups are actually active. The Overview metrics show the effective mode and the stored size.
-- **Data**: export download, events written since start, and the dropped count if the queue ever overflowed.
+- **Data**: export download, import from analytics exports, events written since start, and the dropped count if the queue ever overflowed.
+
+### Importing existing data
+
+**Settings → Data** imports exports from Umami, Plausible, SimpleAnalytics and GoatCounter. Pick a site, the source format and a `.json`, `.csv`, `.tsv`, `.ndjson`, `.jsonl` or `.zip` file (up to 100 MB), then **Preview**: the server streams the file, maps its rows without writing anything and shows the row/event counts, date range and a small sample. **Import** spools the upload to a temporary file and starts a background job; the UI polls `/api/v1/imports/{id}` and shows queued/running/complete/failed status with rows processed, events inserted, duplicates and skips.
+
+Every imported event carries a deterministic `import_key`, so replaying a file — or a copy with cosmetic changes — inserts nothing new: those rows count as duplicates instead. An already-completed file fingerprint reuses its original job. Uploads are copied to disk in bounded chunks, parsed a row at a time and committed in batches of 200; one upload is capped at 100 MB and 100,000 rows, and a single aggregated row at 2,000 events. Hostnames must match the target site (or a local development address); other rows are skipped. Dates, referrers, UTM tags, ad click ids, countries, devices and custom properties are mapped into raw events, and the affected UTC days' rollups are rebuilt when the job finishes. Imported events are pruned by the same retention setting as live ones, so very old history will not stay in the raw-event table forever.
 
 ## Email reports
 
@@ -271,6 +277,10 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | POST | `/api/v1/auth/2fa/verify` | none | Redeem a login challenge `{token, code}` |
 | GET/POST | `/api/v1/auth/2fa/status` etc. | admin | TOTP setup, confirm, disable for your own account |
 | GET | `/api/v1/export` | admin | Every site and daily rollup as one JSON file |
+| POST | `/api/v1/imports/preview` | admin | Dry-run multipart `file`, `site_id`, `format`: counts, date range and sample |
+| POST | `/api/v1/imports` | admin | Start a background import with the same multipart fields; returns job (202) |
+| GET | `/api/v1/imports` | admin | Recent import jobs with progress counters |
+| GET | `/api/v1/imports/:id` | admin | One import job's status and progress |
 | GET | `/api/v1/geoip` | admin | GeoIP status: effective mode/source, edition, build date, size, sync state |
 | PUT | `/api/v1/geoip` | admin | Set `{mode?, source?, maxmind_key?}` (`off`/`country`/`city`, `dbip`/`maxmind`) |
 | POST | `/api/v1/geoip/refresh` | admin | Download the database now; keeps the old one on failure |
@@ -413,7 +423,7 @@ cd server && go test ./...                                            # Go tests
 cd server/web && bun run check && bun run test                        # web checks + tests
 ```
 
-Requires Go 1.27 and Bun 1.4. Both database drivers are pure Go, so `CGO_ENABLED=0` builds work everywhere. The Go tests cover ingest through rollup to stats with a fixed clock, day-scoped hashing, the user-agent table, timezone mapping, the SSRF guard, favicon parsing, annotation CRUD, comparison range math and minute buckets with a fixed clock, the MCP tools over a real client, tokens and settings.
+Requires Go 1.27 and Bun 1.4. Both database drivers are pure Go, so `CGO_ENABLED=0` builds work everywhere. The Go tests cover ingest through rollup to stats with a fixed clock, day-scoped hashing, the user-agent table, timezone mapping, the SSRF guard, favicon parsing, annotation CRUD, comparison range math and minute buckets with a fixed clock, the MCP tools over a real client, tokens and settings, and import mapping for all four source formats with synthetic fixtures (including replay, ZIP and row caps).
 
 ## Contributing
 
