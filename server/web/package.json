@@ -32,8 +32,7 @@
     "typescript": "6.0.3",
     "vite": "8.4.2",
     "vitest": "5.1.2",
-    "world-atlas": "2.0.2",
-    "world-countries": "5.1.0"
+    "world-atlas": "2.0.2"
   },
   "dependencies": {
     "maplibre-gl": "6.21.0",
