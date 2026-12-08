@@ -30,6 +30,12 @@ type Config struct {
 	// value then overrides whatever was saved from the settings page.
 	RetentionDaysSet bool
 
+	// PropsMaxBytes caps the JSON property payload kept from collect hits;
+	// zero means the events package default. PropsAllowedKeys, when set,
+	// keeps only those dotted property paths.
+	PropsMaxBytes    int
+	PropsAllowedKeys []string
+
 	// Admin login for the dashboard and admin API. Both must be set to enable it.
 	AdminUser     string
 	AdminPassword string
@@ -106,6 +112,20 @@ func Load() (Config, error) {
 		}
 		c.RetentionDays = d
 		c.RetentionDaysSet = true
+	}
+	if v := strings.TrimSpace(os.Getenv("UMAGO_PROPS_MAX_BYTES")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 64<<10 {
+			return c, fmt.Errorf("UMAGO_PROPS_MAX_BYTES must be an integer between 1 and 65536, got %q", v)
+		}
+		c.PropsMaxBytes = n
+	}
+	if v := strings.TrimSpace(os.Getenv("UMAGO_PROPS_ALLOWED_KEYS")); v != "" {
+		keys, err := ParsePropKeys(v)
+		if err != nil {
+			return c, err
+		}
+		c.PropsAllowedKeys = keys
 	}
 	trustProxy, err := envBool("UMAGO_TRUST_PROXY", true)
 	if err != nil {
@@ -209,4 +229,34 @@ func ParseScriptNames(v string) ([]string, error) {
 		return nil, fmt.Errorf("UMAGO_SCRIPT_NAMES must list at least one .js file")
 	}
 	return names, nil
+}
+
+// ParsePropKeys parses a comma-separated UMAGO_PROPS_ALLOWED_KEYS value into
+// dotted property paths. An entry keeps that key and everything nested below
+// it, so "meta" allows meta.* while "meta.src" allows only that leaf.
+func ParsePropKeys(v string) ([]string, error) {
+	var keys []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(v, ",") {
+		k := strings.TrimSpace(part)
+		if k == "" {
+			continue
+		}
+		if len(k) > 100 {
+			return nil, fmt.Errorf("UMAGO_PROPS_ALLOWED_KEYS entries must be at most 100 characters, got %q", k)
+		}
+		for _, r := range k {
+			if r < 0x20 || r == 0x7f {
+				return nil, fmt.Errorf("UMAGO_PROPS_ALLOWED_KEYS must not contain control characters, got %q", part)
+			}
+		}
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("UMAGO_PROPS_ALLOWED_KEYS must list at least one key")
+	}
+	return keys, nil
 }
