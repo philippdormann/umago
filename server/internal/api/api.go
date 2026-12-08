@@ -438,18 +438,14 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 		s.Log.Debug("collect.dropped", "reason", "host does not match site domain", "host", host, "domain", site.Domain)
 		return
 	}
-	ua := enrich.ParseUA(r.UserAgent(), in.Width)
-	if ua.Bot {
-		s.Log.Debug("collect.dropped", "reason", "bot user agent", "ua", r.UserAgent())
-		return
-	}
 	now := s.Now()
 	salt, err := s.Settings.Salt(ctx, now)
 	if err != nil {
 		s.Log.Error("collect.salt_failed", "error", err.Error())
 		return
 	}
-	visitor := events.VisitorHash(salt, site.ID, s.clientIP(r), r.UserAgent())
+	ip := s.clientIP(r)
+	visitor := events.VisitorHash(salt, site.ID, ip, r.UserAgent())
 	visit, err := events.Visit(ctx, s.DB, site.ID, visitor, now)
 	if err != nil {
 		s.Log.Error("collect.visit_failed", "error", err.Error())
@@ -459,15 +455,11 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 	utmSrc, utmMed, utmCamp, utmCont, utmTerm := enrich.UTMTags(in.URL)
 	ads := enrich.ParseAdTags(in.URL)
 	country, region := enrich.Country(r.Header, in.TZ), enrich.Region(in.TZ)
+	// The user-agent parse and the GeoIP lookup run later, in the writer's
+	// flush loop; the request path only carries their raw inputs.
+	raw := &events.RawHit{UserAgent: r.UserAgent(), ScreenWidth: in.Width}
 	if s.GeoIP != nil && enrich.HeaderCountry(r.Header) == "" {
-		// No proxy header: an enabled GeoIP database beats the time zone,
-		// and a known city beats the time-zone city part.
-		if c, city, ok := s.GeoIP.Lookup(ctx, s.clientIP(r)); ok {
-			country = c
-			if city != "" {
-				region = city
-			}
-		}
+		raw.IP = ip
 	}
 	title := strings.TrimSpace(in.Title)
 	if len(title) > 500 {
@@ -484,12 +476,12 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 	ev := events.Event{
 		SiteID: site.ID, At: now, Kind: events.KindPageview, Path: path, Hostname: host, Tag: tag,
 		RefHost: refHost, Country: country, Region: region,
-		Device: ua.Device, Browser: ua.Browser, OS: ua.OS,
 		UTMSrc: utmSrc, UTMMed: utmMed, UTMCamp: utmCamp, UTMCont: utmCont, UTMTerm: utmTerm,
 		Gclid: ads.Gclid, Fbclid: ads.Fbclid, Msclkid: ads.Msclkid, Ttclid: ads.Ttclid, LiFatID: ads.LiFatID, Twclid: ads.Twclid,
 		Channel:  enrich.ChannelWithAds(refHost, utmSrc, utmMed, ads),
 		Language: lang, Title: title, Visitor: visitor, VisitID: visit,
 		DistinctID: strings.TrimSpace(in.ID),
+		Raw:        raw,
 	}
 	switch name := strings.TrimSpace(in.Name); {
 	case name == "" || name == "pageview":
@@ -510,6 +502,48 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 		ev.DistinctID = ev.DistinctID[:50]
 	}
 	s.Writer.Enqueue(ev)
+}
+
+// EnrichBatch finishes queued hits inside the writer's flush loop: it parses
+// the user agent, drops bots, and resolves GeoIP once per distinct IP in the
+// batch. The ingest path only validates and enqueues.
+func (s *Server) EnrichBatch(batch []events.Event) []events.Event {
+	var loc map[string][2]string
+	if s.GeoIP != nil {
+		loc = make(map[string][2]string, len(batch))
+		for i := range batch {
+			raw := batch[i].Raw
+			if raw == nil || raw.IP == "" {
+				continue
+			}
+			if _, seen := loc[raw.IP]; seen {
+				continue
+			}
+			country, city, _ := s.GeoIP.Lookup(context.Background(), raw.IP)
+			loc[raw.IP] = [2]string{country, city}
+		}
+	}
+	out := batch[:0]
+	for i := range batch {
+		e := batch[i]
+		if raw := e.Raw; raw != nil {
+			ua := enrich.ParseUA(raw.UserAgent, raw.ScreenWidth)
+			if ua.Bot {
+				continue
+			}
+			e.Browser, e.OS, e.Device = ua.Browser, ua.OS, ua.Device
+			if g, ok := loc[raw.IP]; ok && g[0] != "" {
+				// A GeoIP country beats the time zone, and a known city
+				// beats the time-zone city part.
+				e.Country = g[0]
+				if g[1] != "" {
+					e.Region = g[1]
+				}
+			}
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // clampVital drops impossible measurements so a rogue client cannot skew
