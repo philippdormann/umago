@@ -18,8 +18,9 @@ type Config struct {
 	DatabaseURL string
 	LogLevel    string
 
-	// Days of raw events to keep. Rollups are kept forever; raw rows only
-	// feed today's and yesterday's rebuild, so two days is the floor.
+	// Days of raw events to keep. Rollups have their own, longer retention;
+	// raw rows only feed today's and yesterday's rebuild, so two days is the
+	// floor.
 	RetentionDays int
 	// RetentionDaysSet is true when UMAGO_RETENTION_DAYS was given; the
 	// value then overrides whatever was saved from the settings page.

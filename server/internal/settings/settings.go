@@ -47,27 +47,34 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 
 // Keys for the settings page.
 const (
-	KeyAccent        = "accent"         // hex colour, e.g. #7C83E8
-	KeyTitle         = "title"          // wordmark shown in the header
-	KeyMCPEnabled    = "mcp_enabled"    // "false" turns /mcp off; unset = on
-	KeyRetentionDays = "retention_days" // raw event retention; env overrides
+	KeyAccent              = "accent"                // hex colour, e.g. #7C83E8
+	KeyTitle               = "title"                 // wordmark shown in the header
+	KeyMCPEnabled          = "mcp_enabled"           // "false" turns /mcp off; unset = on
+	KeyRetentionDays       = "retention_days"        // raw event retention; env overrides
+	KeyRollupRetentionDays = "rollup_retention_days" // hourly/daily/visit rollup retention
 )
+
+// DefaultRollupRetentionDays keeps a year of rollups when nothing is saved:
+// well past the longest dashboard range, while still bounding growth.
+const DefaultRollupRetentionDays = 365
 
 // General is the settings-page view.
 type General struct {
-	Accent           string `json:"accent"`
-	Title            string `json:"title"`
-	MCPEnabled       bool   `json:"mcp_enabled"`
-	RetentionDays    int    `json:"retention_days"`
-	RetentionFromEnv bool   `json:"retention_from_env"`
+	Accent              string `json:"accent"`
+	Title               string `json:"title"`
+	MCPEnabled          bool   `json:"mcp_enabled"`
+	RetentionDays       int    `json:"retention_days"`
+	RetentionFromEnv    bool   `json:"retention_from_env"`
+	RollupRetentionDays int    `json:"rollup_retention_days"`
 }
 
 // Patch is a partial update to General.
 type Patch struct {
-	Accent        *string `json:"accent"`
-	Title         *string `json:"title"`
-	MCPEnabled    *bool   `json:"mcp_enabled"`
-	RetentionDays *int    `json:"retention_days"`
+	Accent              *string `json:"accent"`
+	Title               *string `json:"title"`
+	MCPEnabled          *bool   `json:"mcp_enabled"`
+	RetentionDays       *int    `json:"retention_days"`
+	RollupRetentionDays *int    `json:"rollup_retention_days"`
 }
 
 // ErrInvalid wraps validation failures.
@@ -79,8 +86,8 @@ const DefaultAccent = "#7C83E8"
 // General reads the settings-page values. defRetention is the configured
 // default; fromEnv says the environment pins it.
 func (s *Store) General(ctx context.Context, defRetention int, fromEnv bool) (General, error) {
-	g := General{Accent: DefaultAccent, Title: "Umago", MCPEnabled: true, RetentionDays: defRetention, RetentionFromEnv: fromEnv}
-	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings WHERE key IN (?,?,?,?)`, KeyAccent, KeyTitle, KeyMCPEnabled, KeyRetentionDays)
+	g := General{Accent: DefaultAccent, Title: "Umago", MCPEnabled: true, RetentionDays: defRetention, RetentionFromEnv: fromEnv, RollupRetentionDays: DefaultRollupRetentionDays}
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings WHERE key IN (?,?,?,?,?)`, KeyAccent, KeyTitle, KeyMCPEnabled, KeyRetentionDays, KeyRollupRetentionDays)
 	if err != nil {
 		return g, err
 	}
@@ -106,6 +113,10 @@ func (s *Store) General(ctx context.Context, defRetention int, fromEnv bool) (Ge
 				if n, err := strconv.Atoi(v); err == nil && n >= 2 {
 					g.RetentionDays = n
 				}
+			}
+		case KeyRollupRetentionDays:
+			if n, err := strconv.Atoi(v); err == nil && n >= 30 {
+				g.RollupRetentionDays = n
 			}
 		}
 	}
@@ -150,6 +161,14 @@ func (s *Store) Apply(ctx context.Context, p Patch, defRetention int, fromEnv bo
 			return General{}, fmt.Errorf("%w: retention_days must be between 2 and 365", ErrInvalid)
 		}
 		if err := s.Set(ctx, KeyRetentionDays, strconv.Itoa(*p.RetentionDays)); err != nil {
+			return General{}, err
+		}
+	}
+	if p.RollupRetentionDays != nil {
+		if *p.RollupRetentionDays < 30 || *p.RollupRetentionDays > 3650 {
+			return General{}, fmt.Errorf("%w: rollup_retention_days must be between 30 and 3650", ErrInvalid)
+		}
+		if err := s.Set(ctx, KeyRollupRetentionDays, strconv.Itoa(*p.RollupRetentionDays)); err != nil {
 			return General{}, err
 		}
 	}

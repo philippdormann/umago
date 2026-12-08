@@ -112,14 +112,18 @@ func TestCustomRangeCompareReset(t *testing.T) {
 	if rr := do(t, h, "POST", "/api/v1/sites/"+site.ID+"/reset", nil, nil); rr.Code != 204 {
 		t.Fatalf("reset: %d", rr.Code)
 	}
-	var n int
-	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM events`).Scan(&n)
-	if n != 0 {
-		t.Fatalf("events after reset: %d", n)
+	for _, table := range []string{"event_data", "events", "visits", "hourly_stats", "daily_stats", "visit_stats"} {
+		var n int
+		if err := s.DB.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Fatalf("%s after reset: %d", table, n)
+		}
 	}
-	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM daily_stats`).Scan(&n)
-	if n != 0 {
-		t.Fatalf("rollups after reset: %d", n)
+	var sites int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM sites`).Scan(&sites); err != nil || sites != 1 {
+		t.Fatalf("reset must keep the site: %d sites, %v", sites, err)
 	}
 }
 

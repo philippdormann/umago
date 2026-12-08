@@ -480,9 +480,16 @@
     <div class="setting">
       <div class="text">
         <div class="label">Keep raw events for</div>
-        <div class="hint">{settings.retention_from_env ? 'Set by UMAGO_RETENTION_DAYS in the environment.' : 'Hourly and daily rollups are kept forever; raw rows only feed the live view and today\'s rebuild.'}</div>
+        <div class="hint">{settings.retention_from_env ? 'Set by UMAGO_RETENTION_DAYS in the environment.' : 'Raw rows feed the live view, filtered views and the rebuild of recent rollups.'}</div>
       </div>
       <Segment options={[2, 7, 14, 30, 90].map((d) => ({ value: d, label: `${d}d` }))} value={settings.retention_days} gap={14} disabled={settings.retention_from_env} label="Retention" onchange={(d) => save({ retention_days: d })} />
+    </div>
+    <div class="setting">
+      <div class="text">
+        <div class="label">Keep rollups for</div>
+        <div class="hint">Hourly, daily and visit rollups power the dashboard; older days are pruned.</div>
+      </div>
+      <Segment options={[90, 180, 365, 730].map((d) => ({ value: d, label: `${d}d` }))} value={settings.rollup_retention_days} gap={14} label="Rollup retention" onchange={(d) => save({ rollup_retention_days: d })} />
     </div>
   </section>
 

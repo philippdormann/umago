@@ -27,7 +27,7 @@ One Go binary, one database (SQLite by default, Postgres if you prefer), one Doc
 Existing options were either heavy to self-host (large images, Next.js, ClickHouse/Postgres required, lots of dependencies) or cloud-only with per-event pricing. Umago is the small alternative:
 
 - **Small to run.** One Go binary with the Svelte UI embedded, one ~30 MB Docker image idling at under 10 MB. No Next.js, no heavy stack.
-- **SQLite by default, Postgres if you prefer.** No ClickHouse, no mandatory external database. Raw events prune after retention; rollups stay forever.
+- **SQLite by default, Postgres if you prefer.** No ClickHouse, no mandatory external database. Raw events prune after retention; rollups have their own, longer retention.
 - **Location on your terms.** Off by default (proxy country header plus browser time zone, regions from the time-zone city; no IPs stored, ever). Opt in to IP-based `country` or `city` detail from DB-IP Lite or MaxMind GeoLite2 when you want it.
 - **Fewer runtime dependencies.** No third-party services at runtime: favicons are fetched by Umago itself, the world map ships its own outlines, brand icons are bundled.
 - **Agent-native and indie-complete.** Read-only [MCP endpoint](#mcp-for-ai-agents) so the agent you already use can answer "how are my sites doing?", plus [Google Search Console](#google-search-terms) terms and [Polar revenue](#revenue-from-polar) next to traffic.
@@ -158,7 +158,7 @@ The gear in the header opens `/settings`:
 - **Security**: two-factor authentication for your own account (authenticator app plus one-time backup codes).
 - **Users** (admins): accounts with admin/member/viewer roles. The environment login is bootstrapped as the first admin.
 - **Teams** (admins): groups whose members share pinned sites; unpinned sites stay visible to everyone signed in. Assign a site to a team from its settings.
-- **Retention**: 2 to 90 days for raw events, unless `UMAGO_RETENTION_DAYS` pins it.
+- **Retention**: 2 to 90 days for raw events, unless `UMAGO_RETENTION_DAYS` pins it; rollups default to 365 days and are pruned by the same maintenance job.
 - **Location** (admins): optional GeoIP detail (`off`/`country`/`city`), database source (DB-IP Lite or MaxMind GeoLite2 with key), refresh-now, `.mmdb` upload, and stored-database status, plus a status line spelling out whether lookups are actually active. The Overview metrics show the effective mode and the stored size.
 - **Data**: export download, events written since start, and the dropped count if the queue ever overflowed.
 
@@ -282,7 +282,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_PORT` | `8080` | |
 | `UMAGO_DATABASE_PATH` | `/data/umago.db` | SQLite file (WAL mode, migrations applied on start). Ignored when `UMAGO_DATABASE_URL` is set |
 | `UMAGO_DATABASE_URL` | | Postgres DSN, e.g. `postgres://user:pass@host:5432/umago?sslmode=disable`. When set, Postgres is used instead of SQLite |
-| `UMAGO_RETENTION_DAYS` | `7` | Days of raw events to keep, minimum 2. When set it pins the value; leave unset to manage it from Settings. Rollups are kept forever |
+| `UMAGO_RETENTION_DAYS` | `7` | Days of raw events to keep, minimum 2. When set it pins the value; leave unset to manage it from Settings. Rollups have a separate retention (365 days by default) managed from Settings |
 | `UMAGO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. JSON logs on stdout |
 | `UMAGO_ADMIN_USER` | | Dashboard username; set together with the password |
 | `UMAGO_ADMIN_PASSWORD` | | 8+ characters. Unset = no login |
@@ -344,7 +344,7 @@ The existing Dockerfile supplies the `/health` check. Keep the data volume (`./d
 
 ## Footprint
 
-The image is about 30 MB and idles at under 10 MB of memory. Storage is dominated by rollups: one row per site per day per breakdown key, so a site with a hundred pages and a dozen referrers adds a few hundred rows a day. Raw events are the only thing that grows with traffic, and they are pruned.
+The image is about 30 MB and idles at under 10 MB of memory. Storage is dominated by rollups: one row per site per day per breakdown key, so a site with a hundred pages and a dozen referrers adds a few hundred rows a day. Raw events are the only thing that grows with traffic, and they are pruned; rollups are pruned too once they pass their retention (365 days by default).
 
 ## Privacy
 
@@ -368,8 +368,9 @@ Umago is designed to avoid personal data rather than to manage it:
   `localStorage` and are never sent to Umago. They only reach your server if
   you read `umago.attribution()` and pass it into a Polar checkout.
 - Data stays where you put it (SQLite file or your Postgres). Raw events are
-  pruned after the retention window (2–90 days, 7 by default); daily and
-  hourly rollups are kept forever. You can export everything
+  pruned after the retention window (2–90 days, 7 by default); hourly, daily
+  and visit rollups are pruned after their own retention (365 days by
+  default, set in Settings → Retention). You can export everything
   (Settings → Data) or wipe a site (site Settings → data reset).
 
 Operator note: put Umago behind HTTPS, make sure your proxy overwrites

@@ -20,9 +20,12 @@ func TestSettingsAndTokens(t *testing.T) {
 	if rr := do(t, h, "GET", "/api/v1/settings", nil, nil); rr.Code != 401 {
 		t.Fatalf("settings without login: %d", rr.Code)
 	}
-	rr := admin("PATCH", "/api/v1/settings", map[string]any{"accent": "#5fbf9f", "title": "Acme", "retention_days": 14})
-	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"accent":"#5FBF9F"`) || !strings.Contains(rr.Body.String(), `"retention_days":14`) {
+	rr := admin("PATCH", "/api/v1/settings", map[string]any{"accent": "#5fbf9f", "title": "Acme", "retention_days": 14, "rollup_retention_days": 180})
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"accent":"#5FBF9F"`) || !strings.Contains(rr.Body.String(), `"retention_days":14`) || !strings.Contains(rr.Body.String(), `"rollup_retention_days":180`) {
 		t.Fatalf("patch: %d %s", rr.Code, rr.Body)
+	}
+	if rr := admin("PATCH", "/api/v1/settings", map[string]any{"rollup_retention_days": 5}); rr.Code != 422 {
+		t.Fatalf("bad rollup retention: %d", rr.Code)
 	}
 	if rr := admin("PATCH", "/api/v1/settings", map[string]any{"accent": "red"}); rr.Code != 422 {
 		t.Fatalf("bad accent: %d", rr.Code)
