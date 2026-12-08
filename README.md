@@ -126,7 +126,7 @@ Per site:
 - **Funnels**: saved page/event step sequences with per-step conversion, evaluated from raw events.
 - **Journeys**: the paths visits actually take: top page sequences with share of visits, top pages per step, and top step-to-step flows. Pick 2-7 steps per visit and optionally keep only visits starting at one entry page. Reads raw events, so it reaches back exactly as far as retention.
 - **Live**: a 3D globe of visitors from the last five minutes, dots sized by count, arcs flowing from each country to your home country, refreshed every five seconds. Switch to the range map for the whole window.
-- **Settings** per site: name, domain, default date range, accent colour, home country, owning team, refetch favicon, short links and pixels, public share links, and data reset. The default range is the one the dashboard opens on, and the accent replaces the account-wide colour while you are looking at that site.
+- **Settings** per site: name, domain, default date range, accent colour, home country, owning team, refetch favicon, short links and pixels, public share links, outbound notification rules, and data reset. The default range is the one the dashboard opens on, and the accent replaces the account-wide colour while you are looking at that site.
 
 ## How it works
 
@@ -149,6 +149,36 @@ Per site:
 **Map.** Country outlines come from Natural Earth (public domain) bundled into the UI, rendered by MapLibre with no tiles and no attribution requirement. Antarctica is left out and rings that cross the antimeridian are unwrapped so nothing fills the canvas. MapLibre loads in its own chunk after the dashboard's first paint.
 
 **Icons.** Browser and OS marks come from [SVGL](https://svgl.app), downloaded once and bundled. Devices are small stroke glyphs. Flags are emoji; on systems that do not render them the country name still shows.
+
+## Outbound notifications
+
+Rules belong to a site and can be created, deleted and test-sent from that site's Settings panel, or managed with the endpoints above. Four channels are supported:
+
+| Channel | Target | Request body |
+| --- | --- | --- |
+| `slack` | incoming webhook `url` | `{"text": message}` |
+| `mattermost` | incoming webhook `url` | `{"text": message, "username": "Umago"}` |
+| `telegram` | bot `token` plus `chat_id`; the API base defaults to `https://api.telegram.org` and can be overridden with `url` | `{"chat_id": "...", "text": message}` posted to `/bot<token>/sendMessage` |
+| `webhook` | any HTTPS endpoint | `{"site": ..., "event": ..., "metric": ..., "value": ..., "time": ..., "text": ...}` |
+
+Each rule has one trigger:
+
+- **Custom event**: an `event_name` (1-50 characters) with optional `props` filters, e.g. `{"plan": "pro", "seats": 3}`. Dotted keys and scalar values match the properties stored with the event. Only a matching event fires, at most once per rule per minute.
+- **Traffic**: `window` (`hourly` or `daily`), `metric` (`pageviews` or `visitors`) and either `mode: "threshold"` with a `threshold` value, or `mode: "spike"` with a `spike_percent` increase over the previous period (`threshold` is an optional floor). Traffic checks run after each rollup on the last complete hour or yesterday, and send at most one alert per rule and period.
+
+The `template` fills `{{site}}`, `{{event}}`, `{{metric}}`, `{{value}}` and `{{time}}`; it defaults to `{{site}}: {{metric}} {{value}} at {{time}}`. For an event the metric is `event` and the value is the event name; for traffic the value is the rollup count and the time is the period key. A rule can be disabled with `enabled: false` without deleting it, and `POST .../test` queues one sample delivery through the same code path.
+
+```bash
+curl -X POST 'http://localhost:8082/api/v1/sites/site_…/notifications' \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Signups","channel":"slack","url":"https://hooks.example.com/services/…",
+       "trigger":"event","event_name":"signup","props":{"plan":"pro"},
+       "template":"{{site}}: {{event}} from {{value}} at {{time}}"}'
+```
+
+Ingest never waits on a target: it only drops the event onto a buffered channel. Matching, rendering and delivery run in background workers with a five-second timeout per attempt and two bounded retries; non-2xx responses and transport failures are retried, then dropped with a warning. No third-party runtime client is used.
+
+Webhook URLs and bot tokens are sealed at rest with `UMAGO_ENCRYPTION_KEY` when it is set (the same key as other stored credentials), and GET responses never contain them: only `url_set`/`token_set`, a host-only `url_hint`, and a `sha256:` hash of the effective target. Logs mark targets by that hash, never by URL or token, and response bodies from targets are discarded rather than logged. The bot token does appear in the request path to the Telegram API, as required by its bot API.
 
 ## Settings
 
@@ -251,6 +281,9 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | PUT/DELETE | `/api/v1/sites/:id/funnels/:fid` | admin | Edit / delete a funnel |
 | GET | `/api/v1/sites/:id/funnels/:fid?range=` | admin | Evaluate a funnel: per-step visitors and conversion |
 | GET | `/api/v1/sites/:id/journeys?range=&steps=&limit=&start=` | admin | Journey: top page sequences, pages per step, step-to-step flows (`steps` 2-7, `limit` 1-100) |
+| GET/POST | `/api/v1/sites/:id/notifications` | admin | List / create outbound notification rules; secrets come back only as `url_set`, `token_set`, `url_hint` and `target_hash` |
+| GET/PUT/DELETE | `/api/v1/sites/:id/notifications/:rid` | admin | Read / edit / delete a rule; a blank `url` or `token` keeps the stored secret |
+| POST | `/api/v1/sites/:id/notifications/:rid/test` | admin | Queue a sample message; optional `{event?, metric?, value?, time?}` overrides |
 | GET/POST | `/api/v1/sites/:id/links` | admin | List / create `{slug, url, name?, kind?}` short links and pixels |
 | DELETE | `/api/v1/sites/:id/links/:linkID` | admin | Delete a link |
 | GET/POST | `/api/v1/sites/:id/shares` | admin | List / mint public share links |

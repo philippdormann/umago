@@ -13,6 +13,7 @@
     { "name": "sites", "description": "Websites and their analytics." },
     { "name": "analytics", "description": "Stats, breakdowns, events, vitals, sessions, funnels, journeys." },
     { "name": "integrations", "description": "Google Search Console, Polar revenue, links, shares." },
+    { "name": "notifications", "description": "Per-site outbound rules for Slack, Mattermost, Telegram and generic webhooks. Secrets are never returned." },
     { "name": "admin", "description": "Status, settings, tokens, keys, users, teams, export." },
     { "name": "imports", "description": "Dry-run preview and background jobs for analytics exports." },
     { "name": "mcp", "description": "Read-only Model Context Protocol endpoint (Streamable HTTP)." }
@@ -412,6 +413,69 @@
         "summary": "Delete a funnel",
         "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/FunnelId" }],
         "responses": { "204": { "description": "deleted" } }
+      }
+    },
+    "/api/v1/sites/{id}/notifications": {
+      "get": {
+        "tags": ["notifications"],
+        "summary": "List a site's notification rules",
+        "description": "Secret values are never returned: only url_set/token_set, a host-only url_hint and a sha256 target_hash.",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
+        "responses": { "200": { "description": "rules", "content": { "application/json": { "schema": { "type": "object", "properties": { "notifications": { "type": "array", "items": { "$ref": "#/components/schemas/NotificationRule" } } } } } } } }
+      },
+      "post": {
+        "tags": ["notifications"],
+        "summary": "Create a notification rule",
+        "description": "channel is slack|mattermost|telegram|webhook. trigger is event (event_name plus optional props filters) or traffic (window, metric, mode, threshold/spike_percent). A blank url or token keeps no secret; on update a blank value keeps the stored one.",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NotificationInput" } } } },
+        "responses": {
+          "201": { "description": "created, without secrets", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NotificationRule" } } } },
+          "404": { "description": "no such site", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "422": { "description": "invalid rule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/v1/sites/{id}/notifications/{rid}": {
+      "get": {
+        "tags": ["notifications"],
+        "summary": "Get one notification rule",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/NotificationId" }],
+        "responses": {
+          "200": { "description": "rule, without secrets", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NotificationRule" } } } },
+          "404": { "description": "no such rule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      },
+      "put": {
+        "tags": ["notifications"],
+        "summary": "Edit a notification rule",
+        "description": "Blank url or token keeps the stored secret.",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/NotificationId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NotificationInput" } } } },
+        "responses": {
+          "200": { "description": "updated, without secrets", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NotificationRule" } } } },
+          "404": { "description": "no such rule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "422": { "description": "invalid rule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      },
+      "delete": {
+        "tags": ["notifications"],
+        "summary": "Delete a notification rule",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/NotificationId" }],
+        "responses": { "204": { "description": "deleted" }, "404": { "description": "no such rule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } } }
+      }
+    },
+    "/api/v1/sites/{id}/notifications/{rid}/test": {
+      "post": {
+        "tags": ["notifications"],
+        "summary": "Queue a test message",
+        "description": "Sends one sample through the rule's channel in the background. Body is optional; omitted fields use sample values. The response never echoes the target.",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/NotificationId" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": { "event": { "type": "string" }, "metric": { "type": "string" }, "value": { "type": "string" }, "time": { "type": "string" } } } } } },
+        "responses": {
+          "202": { "description": "queued", "content": { "application/json": { "schema": { "type": "object", "properties": { "queued": { "type": "boolean" } } } } } },
+          "404": { "description": "no such rule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
       }
     },
     "/api/v1/sites/{id}/journeys": {
@@ -861,6 +925,7 @@
     "parameters": {
       "SiteId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
       "FunnelId": { "name": "fid", "in": "path", "required": true, "schema": { "type": "string" } },
+      "NotificationId": { "name": "rid", "in": "path", "required": true, "schema": { "type": "string" } },
       "LinkId": { "name": "linkID", "in": "path", "required": true, "schema": { "type": "string" } },
       "ShareId": { "name": "sid", "in": "path", "required": true, "schema": { "type": "string" } },
       "UserId": { "name": "uid", "in": "path", "required": true, "schema": { "type": "string" } },
@@ -1004,6 +1069,56 @@
       "SitePatch": { "type": "object", "properties": { "name": { "type": "string" }, "domain": { "type": "string" }, "home_country": { "type": "string" }, "accent": { "type": "string" }, "default_range": { "type": "string" }, "owner_team_id": { "type": "string" } } },
       "MailReport": { "type": "object", "properties": { "schedule": { "type": "string", "enum": ["", "weekly", "monthly", "both"] }, "recipients": { "type": "string" }, "smtp_configured": { "type": "boolean" }, "timezone": { "type": "string" }, "last_sent": { "type": "object", "additionalProperties": { "type": "string" } } } },
       "MailReportPatch": { "type": "object", "properties": { "schedule": { "type": "string", "enum": ["off", "weekly", "monthly", "both"] }, "recipients": { "type": "string" } } },
+      "NotificationInput": {
+        "type": "object",
+        "required": ["channel"],
+        "properties": {
+          "name": { "type": "string", "description": "Optional label, max 80 characters." },
+          "channel": { "type": "string", "enum": ["slack", "mattermost", "telegram", "webhook"] },
+          "enabled": { "type": "boolean", "description": "Defaults to true on create; omitted keeps the current value on update." },
+          "url": { "type": "string", "description": "Webhook endpoint for slack/mattermost/webhook; optional Telegram API base override. Must be absolute http(s). Never returned after saving." },
+          "token": { "type": "string", "description": "Telegram bot token; required for telegram, ignored by other channels. Never returned after saving." },
+          "chat_id": { "type": "string", "description": "Telegram chat id; required for telegram." },
+          "trigger": { "type": "string", "enum": ["event", "traffic"], "default": "event" },
+          "event_name": { "type": "string", "description": "Custom event name for trigger=event, 1-50 characters." },
+          "props": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional property filters for trigger=event: at most 20 key/value pairs; numbers and booleans are accepted and compared as labels." },
+          "window": { "type": "string", "enum": ["hourly", "daily"], "default": "hourly", "description": "Rollup window for trigger=traffic." },
+          "metric": { "type": "string", "enum": ["pageviews", "visitors"], "default": "pageviews" },
+          "mode": { "type": "string", "enum": ["threshold", "spike"], "default": "threshold" },
+          "threshold": { "type": "integer", "description": "Minimum value for mode=threshold; optional floor for mode=spike." },
+          "spike_percent": { "type": "integer", "description": "Percent increase over the previous period for mode=spike." },
+          "template": { "type": "string", "description": "Message body. Tokens: {{site}}, {{event}}, {{metric}}, {{value}}, {{time}}. Default: {{site}}: {{metric}} {{value}} at {{time}}." }
+        }
+      },
+      "NotificationRule": {
+        "type": "object",
+        "description": "URL and token are never included; url_hint is host-only and target_hash is a sha256 marker for logs.",
+        "properties": {
+          "id": { "type": "string" },
+          "site_id": { "type": "string" },
+          "site_name": { "type": "string" },
+          "name": { "type": "string" },
+          "channel": { "type": "string", "enum": ["slack", "mattermost", "telegram", "webhook"] },
+          "enabled": { "type": "boolean" },
+          "url_set": { "type": "boolean" },
+          "token_set": { "type": "boolean" },
+          "url_hint": { "type": "string", "description": "scheme://host/*** or absent when no URL is configured" },
+          "target_hash": { "type": "string", "description": "sha256:... marker of the effective target, safe for logs" },
+          "chat_id": { "type": "string" },
+          "trigger": { "type": "string", "enum": ["event", "traffic"] },
+          "event_name": { "type": "string" },
+          "props": { "type": "object" },
+          "window": { "type": "string", "enum": ["hourly", "daily"] },
+          "metric": { "type": "string", "enum": ["pageviews", "visitors"] },
+          "mode": { "type": "string", "enum": ["threshold", "spike"] },
+          "threshold": { "type": "integer" },
+          "spike_percent": { "type": "integer" },
+          "template": { "type": "string" },
+          "last_fired": { "type": "string", "description": "Last traffic period key claimed, empty until the first alert." },
+          "created_at": { "type": "string" },
+          "updated_at": { "type": "string" }
+        }
+      },
       "FunnelStep": { "type": "object", "required": ["type", "value"], "properties": { "type": { "type": "string", "enum": ["page", "event"] }, "value": { "type": "string" } } },
       "Funnel": { "type": "object", "properties": { "id": { "type": "string" }, "site_id": { "type": "string" }, "name": { "type": "string" }, "steps": { "type": "array", "items": { "$ref": "#/components/schemas/FunnelStep" } }, "created_at": { "type": "string" }, "updated_at": { "type": "string" } } },
       "JourneyReport": { "type": "object", "properties": { "steps": { "type": "integer" }, "visits": { "type": "integer" }, "paths": { "type": "array", "items": { "type": "object", "properties": { "pages": { "type": "array", "items": { "type": "string" } }, "visits": { "type": "integer" }, "rate": { "type": "number" } } } }, "step_pages": { "type": "array", "items": { "type": "array", "items": { "type": "object", "properties": { "page": { "type": "string" }, "visits": { "type": "integer" } } } } }, "transitions": { "type": "array", "items": { "type": "object", "properties": { "step": { "type": "integer" }, "from": { "type": "string" }, "to": { "type": "string" }, "visits": { "type": "integer" } } } }, "truncated": { "type": "boolean" } } },

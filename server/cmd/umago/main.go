@@ -28,6 +28,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/links"
 	"github.com/philippdormann/umago/server/internal/mail"
+	"github.com/philippdormann/umago/server/internal/notifications"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
@@ -98,6 +99,8 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("UMAGO_ENCRYPTION_KEY: %w", err)
 	}
+	notificationStore := notifications.New(db, box)
+	notifier := notifications.NewDispatcher(notificationStore, log)
 	googleStore := searchconsole.NewStore(db, box)
 	if box != nil {
 		if err := googleStore.SealAll(ctx); err != nil {
@@ -139,8 +142,8 @@ func run() error {
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db),
 		GeoIP: geoip.New(db, log), Annotations: annotations.New(db),
 		Users: accounts, Keys: users.NewKeyStore(db), RetentionDays: cfg.RetentionDays, RetentionFromEnv: cfg.RetentionDaysSet, StartedAt: time.Now(), DatabasePath: cfg.DatabasePath, Google: google, Polar: polarSvc,
-		ScriptNames:  cfg.ScriptNames,
-		PropsOptions: events.PropsOptions{MaxBytes: cfg.PropsMaxBytes, AllowedKeys: cfg.PropsAllowedKeys},
+		Notifications: notifier,
+		ScriptNames:   cfg.ScriptNames,
 	}
 	importsSvc := imports.New(db, st, log)
 	importsSvc.PropsOptions = srv.PropsOptions
@@ -153,8 +156,9 @@ func run() error {
 	srv.GeoIP.EnsureLoaded(context.Background())
 
 	writer.Start(ctx)
+	notifier.Start(ctx)
 
-	go maintenance(ctx, log, db, siteStore, st, fetcher, cfg, mailStore)
+	go maintenance(ctx, log, db, siteStore, st, fetcher, cfg, mailStore, notifier)
 	go searchConsoleSync(ctx, google)
 	go polarSync(ctx, polarSvc)
 
@@ -185,15 +189,21 @@ func run() error {
 	writer.Wait()
 	// Final rollup so nothing written in the last minutes is lost to the UI.
 	_ = rollup.Run(context.Background(), db, log, time.Now())
+	notifier.Wait()
 	return nil
 }
 
 // maintenance rolls up every minute, prunes raw events hourly and refreshes
 // site favicons weekly.
-func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *sites.Store, st *settings.Store, fetcher *favicons.Fetcher, cfg config.Config, mailStore *mail.Store) {
+func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *sites.Store, st *settings.Store, fetcher *favicons.Fetcher, cfg config.Config, mailStore *mail.Store, notifier *notifications.Dispatcher) {
 	roll := func() {
 		if err := rollup.Run(ctx, db, log, time.Now()); err != nil && ctx.Err() == nil {
 			log.Error("rollup.failed", "error", err.Error())
+		}
+		// Traffic rules read rollups, so they are checked only after a
+		// rebuild and never on the ingest path.
+		if err := notifier.CheckRollups(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			log.Warn("notification.rollup_check_failed", "error", err.Error())
 		}
 	}
 	prune := func() {

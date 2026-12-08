@@ -32,6 +32,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/links"
 	"github.com/philippdormann/umago/server/internal/mail"
 	"github.com/philippdormann/umago/server/internal/mcp"
+	"github.com/philippdormann/umago/server/internal/notifications"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
@@ -88,6 +89,8 @@ type Server struct {
 	Mail *mail.Store
 	// Imports maps external analytics exports into raw events.
 	Imports *imports.Service
+	// Notifications dispatches outbound alerts off the ingest path.
+	Notifications *notifications.Dispatcher
 	// Retention defaults and whether the environment pins them.
 	RetentionDays    int
 	RetentionFromEnv bool
@@ -152,6 +155,18 @@ func (s *Server) freshen(ctx context.Context) {
 		return
 	}
 	s.lastRoll = time.Now()
+	s.checkNotifications(ctx)
+}
+
+// checkNotifications evaluates rollup-triggered rules after a rebuild. Nil
+// when no dispatcher is wired (tests that only exercise analytics).
+func (s *Server) checkNotifications(ctx context.Context) {
+	if s.Notifications == nil {
+		return
+	}
+	if err := s.Notifications.CheckRollups(ctx, s.Now()); err != nil && ctx.Err() == nil {
+		s.Log.Warn("notification.rollup_check_failed", "error", err.Error())
+	}
 }
 
 // Handler builds the router.
@@ -228,6 +243,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/sites/{id}/funnels/{fid}", s.adminAuth(s.deleteFunnel))
 	mux.Handle("GET /api/v1/sites/{id}/funnels/{fid}", s.adminAuth(s.evaluateFunnel))
 	mux.Handle("GET /api/v1/sites/{id}/journeys", s.adminAuth(s.journeys))
+	mux.Handle("GET /api/v1/sites/{id}/notifications", s.adminAuth(s.notificationRules))
+	mux.Handle("POST /api/v1/sites/{id}/notifications", s.adminAuth(s.createNotification))
+	mux.Handle("GET /api/v1/sites/{id}/notifications/{rid}", s.adminAuth(s.getNotification))
+	mux.Handle("PUT /api/v1/sites/{id}/notifications/{rid}", s.adminAuth(s.updateNotification))
+	mux.Handle("DELETE /api/v1/sites/{id}/notifications/{rid}", s.adminAuth(s.deleteNotification))
+	mux.Handle("POST /api/v1/sites/{id}/notifications/{rid}/test", s.adminAuth(s.testNotification))
 	mux.HandleFunc("POST /api/v1/polar/webhook/{id}", s.polarWebhook)
 	mux.Handle("GET /api/v1/favicon", s.adminAuth(s.refFavicon))
 	mux.Handle("GET /api/v1/status", s.adminAuth(s.status))
@@ -554,6 +575,11 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 		ev.Props = events.ParseProps(in.Props, s.PropsOptions)
 	}
 	s.Writer.Enqueue(ev)
+	if ev.Kind == events.KindEvent && s.Notifications != nil {
+		// Matching and delivery happen on the dispatcher's workers. The only
+		// ingest-side work is a non-blocking channel send.
+		s.Notifications.NotifyEvent(notifications.Candidate{SiteID: site.ID, Name: ev.Name, Props: ev.Props, At: now})
+	}
 }
 
 // EnrichBatch finishes queued hits inside the writer's flush loop: it parses
@@ -862,6 +888,9 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	if s.Notifications != nil {
+		s.Notifications.Invalidate(id)
+	}
 	s.Log.Info("site.deleted", "id", id)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1103,6 +1132,7 @@ func (s *Server) rollupNow(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.checkNotifications(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1143,7 +1173,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, annotations.ErrNotFound), errors.Is(err, users.ErrNotFound):
+	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, annotations.ErrNotFound), errors.Is(err, users.ErrNotFound), errors.Is(err, notifications.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, polar.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())
@@ -1153,7 +1183,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "reconnect", err.Error())
 	case strings.HasPrefix(err.Error(), "google returned"):
 		writeError(w, http.StatusBadGateway, "google", err.Error())
-	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, annotations.ErrInvalid), errors.Is(err, users.ErrInvalid), errors.Is(err, mail.ErrInvalid):
+	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, annotations.ErrInvalid), errors.Is(err, users.ErrInvalid), errors.Is(err, mail.ErrInvalid), errors.Is(err, notifications.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	default:
 		s.Log.Error("http.error", "error", err.Error())

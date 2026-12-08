@@ -1,6 +1,6 @@
 <script lang="ts">
   // Per-site dashboard: metrics, chart, breakdowns, world map, settings.
-  import { api, DEFAULT_RANGE, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
+  import { api, DEFAULT_RANGE, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
   import { setAccentOverride } from '../lib/accent'
   import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
   import { pageIn, panel } from '../lib/motion'
@@ -19,6 +19,7 @@
   import Realtime from '../lib/ui/Realtime.svelte'
   import { loadScriptName, setScriptName, snippetFor } from '../lib/script.svelte'
   import { confirmAction } from '../lib/confirm.svelte'
+  import { pushToast } from '../lib/toast.svelte'
 
   let { id }: { id: string } = $props()
   let site = $state<Site | null>(null)
@@ -540,6 +541,138 @@
       error = e.message
     }
   }
+  // Outbound notification rules. Only the create, delete and test-send
+  // actions are exposed here; the same REST endpoints support editing.
+  interface NotificationDraft {
+    name: string
+    channel: NotificationChannel
+    url: string
+    token: string
+    chat_id: string
+    trigger: 'event' | 'traffic'
+    event_name: string
+    props: string
+    window: 'hourly' | 'daily'
+    metric: 'pageviews' | 'visitors'
+    mode: 'threshold' | 'spike'
+    threshold: string
+    spike_percent: string
+    template: string
+  }
+  const emptyNotification = (): NotificationDraft => ({
+    name: '', channel: 'webhook', url: '', token: '', chat_id: '', trigger: 'event', event_name: '', props: '',
+    window: 'hourly', metric: 'pageviews', mode: 'threshold', threshold: '', spike_percent: '', template: '',
+  })
+  const notificationTargetReady = (d: NotificationDraft) =>
+    (d.channel === 'telegram' ? !!d.token.trim() && !!d.chat_id.trim() : !!d.url.trim()) &&
+    (d.trigger !== 'event' || !!d.event_name.trim())
+  let notifications = $state<NotificationRule[]>([])
+  let notificationDraft = $state<NotificationDraft>(emptyNotification())
+  let showNotificationForm = $state(false)
+  let notificationBusy = $state(false)
+  let notificationError = $state('')
+  let testingRule = $state('')
+  async function loadNotifications() {
+    try {
+      notifications = (await api.notifications(id)).notifications
+    } catch {
+      notifications = []
+    }
+  }
+  $effect(() => {
+    loadNotifications()
+  })
+  function openNotificationForm() {
+    notificationDraft = emptyNotification()
+    notificationError = ''
+    showNotificationForm = true
+  }
+  const notificationDetail = (r: NotificationRule) => {
+    if (r.trigger === 'event') {
+      const props = Object.entries(r.props ?? {}).map(([k, v]) => `${k}=${v}`).join(', ')
+      return `${r.event_name || 'event'}${props ? ` · ${props}` : ''}`
+    }
+    const condition = r.mode === 'spike' ? `+${r.spike_percent}% vs previous` : `at least ${r.threshold}`
+    return `${r.window} ${r.metric} ${condition}`
+  }
+  const notificationTarget = (r: NotificationRule) => (r.channel === 'telegram' ? `Telegram chat ${r.chat_id}` : r.url_hint || 'webhook')
+  async function saveNotification() {
+    const d = notificationDraft
+    let props: Record<string, string> = {}
+    if (d.trigger === 'event' && d.props.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(d.props)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error()
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new Error()
+          props[k] = String(v)
+        }
+      } catch {
+        notificationError = 'Property filters must be a JSON object with text, number or boolean values.'
+        return
+      }
+    }
+    const input: NotificationInput = {
+      name: d.name.trim(), channel: d.channel, trigger: d.trigger, template: d.template.trim(),
+    }
+    if (d.channel === 'telegram') {
+      input.token = d.token.trim()
+      input.chat_id = d.chat_id.trim()
+      if (d.url.trim()) input.url = d.url.trim()
+    } else {
+      input.url = d.url.trim()
+    }
+    if (d.trigger === 'event') {
+      input.event_name = d.event_name.trim()
+      input.props = props
+    } else {
+      input.window = d.window
+      input.metric = d.metric
+      input.mode = d.mode
+      input.threshold = Number(d.threshold) || 0
+      input.spike_percent = Number(d.spike_percent) || 0
+    }
+    notificationBusy = true
+    notificationError = ''
+    try {
+      await api.createNotification(id, input)
+      showNotificationForm = false
+      pushToast('Notification rule added')
+      await loadNotifications()
+    } catch (e: any) {
+      notificationError = e.message
+    } finally {
+      notificationBusy = false
+    }
+  }
+  async function removeNotification(rule: NotificationRule) {
+    const ok = await confirmAction({
+      title: 'Delete notification rule?',
+      message: `${rule.name || rule.channel} stops sending. Past events are untouched.`,
+      confirmLabel: 'Delete',
+    })
+    if (!ok) return
+    try {
+      await api.deleteNotification(id, rule.id)
+      pushToast('Notification rule deleted')
+      await loadNotifications()
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+  async function testNotification(rule: NotificationRule) {
+    testingRule = rule.id
+    try {
+      await api.testNotification(id, rule.id)
+      pushToast('Test message queued')
+      error = ''
+    } catch (e: any) {
+      error = e.message
+    } finally {
+      testingRule = ''
+    }
+  }
+
   async function resetData() {
     const ok = await confirmAction({
       title: `Reset ${site?.name ?? 'site'} data?`,
@@ -969,6 +1102,81 @@
             <div class="modal-actions">
               <Button variant="secondary" size="sm" type="button" onclick={() => (showLinkForm = false)}>Cancel</Button>
               <Button size="sm" type="submit" disabled={!linkForm.slug.trim() || !linkForm.url.trim()}>Add</Button>
+            </div>
+          </form>
+        </Modal>
+      {/if}
+      <div class="setting links-setting">
+        <div class="text"><div class="label">Notifications</div><div class="hint">Send a message when a custom event fires or a rollup crosses a threshold. Webhook URLs and tokens are hidden after saving.</div></div>
+        <Button variant="secondary" size="sm" onclick={openNotificationForm}>New rule</Button>
+      </div>
+      {#if notifications.length > 0}
+        <div class="table slim3" role="table" aria-label="Notification rules">
+          {#each notifications as rule (rule.id)}
+            <div class="tr" role="row">
+              <span role="cell"><b>{rule.name || rule.channel}</b> <span class="muted">· {rule.channel}{rule.enabled ? '' : ' · disabled'}</span></span>
+              <span role="cell"><button type="button" class="plain" disabled={testingRule === rule.id} onclick={() => testNotification(rule)}>{testingRule === rule.id ? 'Sending…' : 'Test send'}</button></span>
+              <span role="cell"><button type="button" class="plain" onclick={() => removeNotification(rule)}>Delete</button></span>
+              <span role="cell" class="meta">{notificationTarget(rule)} · {notificationDetail(rule)}{rule.last_fired ? ` · last fired ${rule.last_fired}` : ''}</span>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <div class="hint">No notification rules yet. Add one to send event or traffic alerts from this site.</div>
+      {/if}
+      {#if showNotificationForm}
+        <Modal title="New notification rule" subtitle="Messages are sent in the background. Secrets are stored sealed and never shown again." onclose={() => (showNotificationForm = false)}>
+          <form
+            class="modal-form"
+            onsubmit={(e) => {
+              e.preventDefault()
+              saveNotification()
+            }}
+          >
+            <Input bind:value={notificationDraft.name} placeholder="Rule name (optional)" aria-label="Rule name" />
+            <select bind:value={notificationDraft.channel} aria-label="Channel">
+              <option value="webhook">Generic webhook</option>
+              <option value="slack">Slack incoming webhook</option>
+              <option value="mattermost">Mattermost incoming webhook</option>
+              <option value="telegram">Telegram bot</option>
+            </select>
+            {#if notificationDraft.channel === 'telegram'}
+              <Input bind:value={notificationDraft.token} placeholder="Bot token" aria-label="Bot token" type="password" mono />
+              <Input bind:value={notificationDraft.chat_id} placeholder="Chat id" aria-label="Chat id" mono />
+              <Input bind:value={notificationDraft.url} placeholder="API base (optional)" aria-label="Telegram API base" mono />
+              <div class="hint">The token is used only to call the bot API. Only its hash is shown again.</div>
+            {:else}
+              <Input bind:value={notificationDraft.url} placeholder="https://…/webhook" aria-label="Webhook URL" mono />
+              <div class="hint">Umago posts JSON to this URL. After saving, only the host is shown.</div>
+            {/if}
+            <select bind:value={notificationDraft.trigger} aria-label="Trigger">
+              <option value="event">Custom event</option>
+              <option value="traffic">Traffic threshold or spike</option>
+            </select>
+            {#if notificationDraft.trigger === 'event'}
+              <Input bind:value={notificationDraft.event_name} placeholder="Event name, e.g. signup" aria-label="Event name" />
+              <Input bind:value={notificationDraft.props} placeholder={'Property filters, e.g. {"plan":"pro"}'} aria-label="Property filters (JSON)" mono />
+              <div class="hint">Optional. Every listed property must match for the event to fire.</div>
+            {:else}
+              <div class="google-actions">
+                <select bind:value={notificationDraft.window} aria-label="Rollup window"><option value="hourly">Hourly rollup</option><option value="daily">Daily rollup</option></select>
+                <select bind:value={notificationDraft.metric} aria-label="Metric"><option value="pageviews">Page views</option><option value="visitors">Visitors</option></select>
+              </div>
+              <select bind:value={notificationDraft.mode} aria-label="Comparison mode"><option value="threshold">At least</option><option value="spike">Spike versus previous period</option></select>
+              {#if notificationDraft.mode === 'threshold'}
+                <Input bind:value={notificationDraft.threshold} placeholder="Minimum value, e.g. 100" aria-label="Threshold" type="number" min="1" />
+              {:else}
+                <Input bind:value={notificationDraft.spike_percent} placeholder="Percent increase, e.g. 50" aria-label="Spike percent" type="number" min="1" />
+                <Input bind:value={notificationDraft.threshold} placeholder="Minimum value (optional)" aria-label="Minimum value" type="number" min="0" />
+                <div class="hint">Compares the last complete hour (or yesterday) with the period before it.</div>
+              {/if}
+            {/if}
+            <Input bind:value={notificationDraft.template} placeholder={'{{site}}: {{metric}} {{value}} at {{time}}'} aria-label="Message template" mono />
+            <div class="hint">Tokens: {'{{site}}'}, {'{{event}}'}, {'{{metric}}'}, {'{{value}}'}, {'{{time}}'}. Blank uses the default template.</div>
+            {#if notificationError}<p class="bad" role="alert">{notificationError}</p>{/if}
+            <div class="modal-actions">
+              <Button variant="secondary" size="sm" type="button" onclick={() => (showNotificationForm = false)}>Cancel</Button>
+              <Button size="sm" type="submit" disabled={notificationBusy || !notificationTargetReady(notificationDraft)}>{notificationBusy ? 'Saving…' : 'Add rule'}</Button>
             </div>
           </form>
         </Modal>

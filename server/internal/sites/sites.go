@@ -342,11 +342,12 @@ func (s *Store) Reorder(ctx context.Context, idList []string) error {
 }
 
 // siteTables are every table keyed by site_id. Delete clears all of them so a
-// removed site leaves no events, rollups, connections, links or shares behind.
+// removed site leaves no events, rollups, connections, links, shares or
+// notification rules behind.
 var siteTables = []string{
 	"event_data", "events", "visits", "hourly_stats", "daily_stats", "visit_stats",
 	"google_connections", "search_terms", "polar_connections", "polar_orders",
-	"links", "funnels", "shares", "mail_reports", "mail_report_sent", "annotations",
+	"links", "funnels", "shares", "mail_reports", "mail_report_sent", "annotations", "notification_rules",
 }
 
 // Delete removes a site and all of its data.

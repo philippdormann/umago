@@ -375,6 +375,52 @@ export interface Link {
   clicks: number
 }
 
+export type NotificationChannel = 'slack' | 'mattermost' | 'telegram' | 'webhook'
+
+/** Secrets are never returned: only presence flags, a host-only hint and a hash marker. */
+export interface NotificationRule {
+  id: string
+  site_id: string
+  site_name: string
+  name: string
+  channel: NotificationChannel
+  enabled: boolean
+  url_set: boolean
+  token_set: boolean
+  url_hint: string
+  target_hash: string
+  chat_id: string
+  trigger: 'event' | 'traffic'
+  event_name: string
+  props: Record<string, string>
+  window: 'hourly' | 'daily'
+  metric: 'pageviews' | 'visitors'
+  mode: 'threshold' | 'spike'
+  threshold: number
+  spike_percent: number
+  template: string
+  last_fired: string
+  created_at: string
+}
+
+export interface NotificationInput {
+  name?: string
+  channel: NotificationChannel
+  enabled?: boolean
+  url?: string
+  token?: string
+  chat_id?: string
+  trigger: 'event' | 'traffic'
+  event_name?: string
+  props?: Record<string, string>
+  window?: 'hourly' | 'daily'
+  metric?: 'pageviews' | 'visitors'
+  mode?: 'threshold' | 'spike'
+  threshold?: number
+  spike_percent?: number
+  template?: string
+}
+
 export interface User {
   id: string
   username: string
@@ -630,6 +676,10 @@ export const api = {
   links: (id: string) => request<{ links: Link[] }>('GET', `/api/v1/sites/${id}/links`),
   createLink: (id: string, input: { slug: string; name?: string; url: string; kind?: string }) => request<Link>('POST', `/api/v1/sites/${id}/links`, input),
   deleteLink: (id: string, linkID: string) => request<void>('DELETE', `/api/v1/sites/${id}/links/${linkID}`),
+  notifications: (id: string) => request<{ notifications: NotificationRule[] }>('GET', `/api/v1/sites/${id}/notifications`),
+  createNotification: (id: string, input: NotificationInput) => request<NotificationRule>('POST', `/api/v1/sites/${id}/notifications`, input),
+  deleteNotification: (id: string, rid: string) => request<void>('DELETE', `/api/v1/sites/${id}/notifications/${rid}`),
+  testNotification: (id: string, rid: string) => request<{ queued: boolean }>('POST', `/api/v1/sites/${id}/notifications/${rid}/test`),
   status: () => request<Status>('GET', '/api/v1/status'),
   theme: () => request<{ accent: string; title: string; script_name: string }>('GET', '/api/v1/theme'),
   settings: () => request<GeneralSettings>('GET', '/api/v1/settings'),

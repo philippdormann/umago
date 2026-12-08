@@ -22,9 +22,11 @@ import (
 	"github.com/philippdormann/umago/server/internal/imports"
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/links"
+	"github.com/philippdormann/umago/server/internal/notifications"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
+	"github.com/philippdormann/umago/server/internal/secret"
 	"github.com/philippdormann/umago/server/internal/settings"
 	"github.com/philippdormann/umago/server/internal/sites"
 	"github.com/philippdormann/umago/server/internal/stats"
@@ -39,14 +41,23 @@ func newServer(t *testing.T, user, pass string) *Server {
 	}
 	t.Cleanup(func() { db.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	box, err := secret.New(make([]byte, secret.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	notifier := notifications.NewDispatcher(notifications.New(db, box), log)
+	notifier.Start(ctx)
+	t.Cleanup(func() { cancel(); notifier.Wait() })
 	s := &Server{
 		DB: db, Log: log, Sites: sites.New(db), Settings: settings.New(db), Writer: events.NewWriter(db, log),
 		Stats: stats.New(db), Favicons: favicons.New(db), Admin: auth.NewAdmin(user, pass, auth.NewSessionStore(db)),
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db), RetentionDays: 7,
-		Annotations: annotations.New(db),
-		GeoIP:       geoip.New(db, log),
-		Google:      searchconsole.NewService(searchconsole.NewStore(db, nil), searchconsole.NewClient("", ""), log),
-		Polar:       polar.NewService(polar.NewStore(db), polar.NewClient(), log),
+		Annotations:   annotations.New(db),
+		GeoIP:         geoip.New(db, log),
+		Google:        searchconsole.NewService(searchconsole.NewStore(db, nil), searchconsole.NewClient("", ""), log),
+		Polar:         polar.NewService(polar.NewStore(db), polar.NewClient(), log),
+		Notifications: notifier,
 	}
 	s.Writer.Enrich = s.EnrichBatch
 	s.Imports = imports.New(db, s.Settings, log)
