@@ -286,6 +286,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. JSON logs on stdout |
 | `UMAGO_ADMIN_USER` | | Dashboard username; set together with the password |
 | `UMAGO_ADMIN_PASSWORD` | | 8+ characters. Unset = no login |
+| `UMAGO_SECURE_COOKIES` | | Forces the session cookie's `Secure` flag (`true`/`false`). Unset = Secure only over HTTPS (TLS or `X-Forwarded-Proto`) |
 | `UMAGO_MCP_TOKEN` | | Optional fixed bearer token for the [MCP endpoint](#mcp-for-ai-agents); 16+ characters. Tokens minted in Settings work without it |
 | `UMAGO_GOOGLE_CLIENT_ID` | | OAuth client for [Google Search Console](#google-search-terms); set together with the secret |
 | `UMAGO_GOOGLE_CLIENT_SECRET` | | |
