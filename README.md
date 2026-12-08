@@ -98,7 +98,7 @@ umago('download', { plan: 'pro', seats: 3 })
 
 `data-umami-event` / `data-umami-event-<key>` are still accepted as aliases, so markup copied from Umami keeps working. Where both are present on the same element, `data-umago-event*` wins.
 
-**Logged-in users**: `umago.identify('user-123')` tags this and later hits with your own user id (a `distinct_id` dimension, never a cookie).
+**Logged-in users**: `umago.identify('user-123')` tags this and later hits with your own user id (a `distinct_id` dimension, never a cookie). Use a pseudonymous id, never PII: the value is stored as sent (capped at 50 characters) and the rollups keep it after raw events expire.
 
 **Web vitals**: add `data-performance` and the snippet reports LCP/INP/CLS/FCP/TTFB for a Vitals card on the dashboard.
 
@@ -140,6 +140,8 @@ Per site:
 **Referrers and campaigns.** Host only, same-site traffic counts as direct, and common hosts are aliased (`t.co` → `x.com`, `www.google.com` → `google.com`, and so on). The full `utm_source/medium/campaign/content/term` set is stored, plus paid ad click ids (`gclid`, `fbclid`, `msclkid`, `ttclid`, `li_fat_id`, `twclid`), and every hit is bucketed into a channel: Direct, Organic Search, Paid Ads, Social, Email, LLM or Referral. Any click id, or a paid-looking medium (`cpc`, `ppc`, `paid`, `retargeting` and friends), forces Paid Ads.
 
 **Rollups.** `hourly_stats` holds page views and distinct visitors per hour. `daily_stats` holds, per day, a total plus every dimension (page, entry, exit, channel, referrer, country, region, language, device, browser, OS, title, host, event, all five UTM tags, all six ad click ids, logged-in user), capped at 500 keys per dimension per day with the rest folded into "Other". `visit_stats` holds per-day visits, bounces and visit seconds. Raw events are pruned after the retention period; two days is the floor because today and yesterday are rebuilt from them. Event properties, sessions, funnels, journeys and vitals read raw events directly, so they reach back exactly as far as retention.
+
+**Identify ids.** `umago.identify()` sends the site's own user id; Umago never derives it from the visitor and never joins it to the visitor hash or IP. The snippet and the server trim it and cap it at 50 characters, and it is stored on the tagged events and copied into the `distinct_id` rollup dimension. Treat it as personal data if you put personal data in it: pass a pseudonymous id, or a hash you compute yourself, rather than an email or a name. Raw events carrying it expire with retention; rollup rows stay until the site's data is reset or the rollups are purged. Server-side hashing is deliberately not applied because the Users card exists to show you your own ids; hash before calling `identify()` if you do not need that.
 
 **Favicons.** Umago fetches your site's icon from the site itself (declared `<link rel="icon">`, then `/favicon.ico`) and caches referrer icons the same way, so the dashboard never asks Google or a CDN. Every fetch goes through a guard that refuses loopback, private, link-local and carrier-grade NAT addresses, including after redirects, and dials the checked IP rather than the name.
 
@@ -367,6 +369,12 @@ Umago is designed to avoid personal data rather than to manage it:
   (`data-attribution`): referrer and landing URL stay in the visitor's own
   `localStorage` and are never sent to Umago. They only reach your server if
   you read `umago.attribution()` and pass it into a Polar checkout.
+- `umago.identify()` ids are supplied by the site, not derived from the
+  visitor, and are never linked to the visitor hash or IP. Send a
+  pseudonymous id, never PII: the value is stored as sent (up to 50
+  characters), raw events carrying it expire with retention, and the
+  aggregated Users dimension lives until the site's data is reset or the
+  rollups are purged.
 - Data stays where you put it (SQLite file or your Postgres). Raw events are
   pruned after the retention window (2–90 days, 7 by default); daily and
   hourly rollups are kept forever. You can export everything

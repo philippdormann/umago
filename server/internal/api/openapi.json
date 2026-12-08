@@ -776,7 +776,7 @@
           "tz": { "type": "string", "description": "IANA time zone" },
           "lang": { "type": "string" },
           "title": { "type": "string" },
-          "id": { "type": "string", "description": "distinct id from umago.identify()" },
+          "id": { "type": "string", "description": "pseudonymous site user id from umago.identify(); max 50 chars, never PII" },
           "tag": { "type": "string", "description": "data-tag" },
           "x": { "description": "custom event properties" },
           "lcp": { "type": "number" },

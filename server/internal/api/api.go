@@ -370,7 +370,9 @@ type collectBody struct {
 	Width    int             `json:"w"`
 	TZ       string          `json:"tz"`
 	Props    json.RawMessage `json:"x"`
-	// ID is the site's own user id, set by umago.identify().
+	// ID is the site's own user id, set by umago.identify(). It is kept
+	// verbatim apart from trimming and the length cap, so it must be
+	// pseudonymous: never send PII.
 	ID string `json:"id"`
 	// Tag labels traffic, from the snippet's data-tag attribute.
 	Tag string `json:"tag"`
@@ -489,7 +491,7 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 		Gclid: ads.Gclid, Fbclid: ads.Fbclid, Msclkid: ads.Msclkid, Ttclid: ads.Ttclid, LiFatID: ads.LiFatID, Twclid: ads.Twclid,
 		Channel:  enrich.ChannelWithAds(refHost, utmSrc, utmMed, ads),
 		Language: lang, Title: title, Visitor: visitor, VisitID: visit,
-		DistinctID: strings.TrimSpace(in.ID),
+		DistinctID: events.DistinctID(in.ID),
 	}
 	switch name := strings.TrimSpace(in.Name); {
 	case name == "" || name == "pageview":
@@ -505,9 +507,6 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 		}
 		ev.Kind, ev.Name = events.KindEvent, name
 		ev.Props = events.ParseProps(in.Props)
-	}
-	if len(ev.DistinctID) > 50 {
-		ev.DistinctID = ev.DistinctID[:50]
 	}
 	s.Writer.Enqueue(ev)
 }
