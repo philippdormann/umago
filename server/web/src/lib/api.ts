@@ -50,6 +50,60 @@ export function filterQuery(filters: Filters): string {
   return s ? '&' + s : ''
 }
 
+/** Operators a saved segment can apply to a dimension. */
+export type Operator = 'is' | 'is_not' | 'contains' | 'not_contains'
+export const OPERATORS: { value: Operator; label: string }[] = [
+  { value: 'is', label: 'is' },
+  { value: 'is_not', label: 'is not' },
+  { value: 'contains', label: 'contains' },
+  { value: 'not_contains', label: 'does not contain' },
+]
+
+/** One filter clause: values are alternatives, clauses combine with AND. */
+export interface Condition {
+  dim: Dim
+  op: Operator
+  values: string[]
+}
+
+export interface Segment {
+  id: string
+  site_id: string
+  name: string
+  scope: 'user' | 'site'
+  user_id?: string
+  conditions: Condition[]
+  created_at: string
+  updated_at: string
+}
+
+/** Advanced filters travel in one JSON parameter so shareable URLs keep operators and multiple values. */
+export function conditionQuery(conditions: Condition[]): string {
+  if (!conditions.length) return ''
+  return '&f=' + encodeURIComponent(JSON.stringify(conditions))
+}
+
+export function conditionsFromURL(search: string, dims: Dim[]): Condition[] {
+  const q = new URLSearchParams(search)
+  const raw = q.get('f')
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Condition[]
+      if (Array.isArray(parsed)) return parsed.filter((c) => dims.includes(c.dim) && Array.isArray(c.values) && c.values.length > 0)
+    } catch {
+      // A broken parameter falls back to the flat links below.
+    }
+  }
+  return dims.filter((d) => q.has(d)).map((dim) => ({ dim, op: 'is' as Operator, values: [q.get(dim) ?? ''] }))
+}
+
+/** Flat projection for highlighting a single selected row in a breakdown. */
+export function flatFilters(conditions: Condition[]): Filters {
+  const out: Filters = {}
+  for (const c of conditions) if (c.op === 'is' && c.values.length === 1) out[c.dim] = c.values[0]
+  return out
+}
+
 export interface Summary {
   range: Range
   from: string
@@ -624,19 +678,19 @@ export const api = {
   reorderSites: (ids: string[]) => request<{ sites: Site[] }>('POST', '/api/v1/sites/reorder', { ids }),
   refreshFavicon: (id: string) => request<Site>('POST', `/api/v1/sites/${id}/refresh-favicon`),
   live: (id: string) => request<Live>('GET', `/api/v1/sites/${id}/live`),
-  breakdown: (id: string, dim: Dim, range: Range, filters: Filters = {}, opts: { from?: string; to?: string } = {}) => {
+  breakdown: (id: string, dim: Dim, range: Range, filters: Filters = {}, opts: { from?: string; to?: string; conditions?: Condition[] } = {}) => {
     const extra = range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : ''
-    return request<{ dim: Dim; range: Range; rows: Row[] }>('GET', `/api/v1/sites/${id}/breakdown?dim=${dim}&range=${range}&limit=500${extra}${filterQuery(filters)}`)
+    return request<{ dim: Dim; range: Range; rows: Row[] }>('GET', `/api/v1/sites/${id}/breakdown?dim=${dim}&range=${range}&limit=500${extra}${filterQuery(filters)}${conditionQuery(opts.conditions ?? [])}`)
   },
   // An empty range asks the server for the site's own default; the answer says which it used.
   /** Weekday x hour activity heatmap from hourly rollups; defaults to 7d. */
   activity: (id: string, range?: Exclude<Range, 'custom'>) => request<Activity>('GET', `/api/v1/sites/${id}/activity${range ? `?range=${range}` : ''}`),
-  stats: (id: string, range: Range | '', filters: Filters = {}, opts: { compare?: CompareMode | boolean; compareFrom?: string; compareTo?: string; from?: string; to?: string } = {}) => {
+  stats: (id: string, range: Range | '', filters: Filters = {}, opts: { compare?: CompareMode | boolean; compareFrom?: string; compareTo?: string; from?: string; to?: string; conditions?: Condition[] } = {}) => {
     const cmp = opts.compare === true ? 'prev' : opts.compare
     const extra = (range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : '')
       + (cmp ? `&compare=${cmp}` : '')
       + (cmp === 'custom' && opts.compareFrom && opts.compareTo ? `&compare_from=${encodeURIComponent(opts.compareFrom)}&compare_to=${encodeURIComponent(opts.compareTo)}` : '')
-    return request<{ site: Site; live: number; stats: Summary }>('GET', `/api/v1/sites/${id}/stats?range=${range}${extra}${filterQuery(filters)}`)
+    return request<{ site: Site; live: number; stats: Summary }>('GET', `/api/v1/sites/${id}/stats?range=${range}${extra}${filterQuery(filters)}${conditionQuery(opts.conditions ?? [])}`)
   },
   annotations: (id: string, range: Range, opts: { from?: string; to?: string } = {}) => {
     const extra = range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : ''
@@ -645,6 +699,10 @@ export const api = {
   createAnnotation: (id: string, input: { ts: string; text?: string; color?: string }) => request<Annotation>('POST', `/api/v1/sites/${id}/annotations`, input),
   updateAnnotation: (id: string, aid: string, patch: { ts?: string; text?: string; color?: string }) => request<Annotation>('PUT', `/api/v1/sites/${id}/annotations/${aid}`, patch),
   deleteAnnotation: (id: string, aid: string) => request<void>('DELETE', `/api/v1/sites/${id}/annotations/${aid}`),
+  segments: (siteID: string) => request<{ segments: Segment[] }>('GET', `/api/v1/segments?site=${encodeURIComponent(siteID)}`),
+  createSegment: (input: { site_id: string; name: string; scope: 'user' | 'site'; conditions: Condition[] }) => request<Segment>('POST', '/api/v1/segments', input),
+  updateSegment: (sid: string, input: { name: string; conditions: Condition[] }) => request<Segment>('PUT', `/api/v1/segments/${sid}`, input),
+  deleteSegment: (sid: string) => request<void>('DELETE', `/api/v1/segments/${sid}`),
   eventData: (id: string, event: string, range: Range, key = '', opts: { from?: string; to?: string } = {}) => {
     const extra = range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : ''
     return request<{ event: string; key?: string; range: Range; keys?: EventKey[]; values?: EventValue[]; grand_total?: number; truncated?: boolean }>(

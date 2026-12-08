@@ -33,6 +33,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
 	"github.com/philippdormann/umago/server/internal/secret"
+	"github.com/philippdormann/umago/server/internal/segments"
 	"github.com/philippdormann/umago/server/internal/settings"
 	"github.com/philippdormann/umago/server/internal/sites"
 	"github.com/philippdormann/umago/server/internal/stats"
@@ -139,7 +140,7 @@ func run() error {
 	srv := &api.Server{
 		DB: db, Log: log, Sites: siteStore, Settings: st, Writer: writer, Stats: stats.New(db), Mail: mailStore,
 		Favicons: fetcher, Admin: admin, Web: web.Handler(), TrustProxy: cfg.TrustProxy, MCPToken: cfg.MCPToken,
-		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db),
+		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db), Segments: segments.New(db),
 		GeoIP: geoip.New(db, log), Annotations: annotations.New(db),
 		Users: accounts, Keys: users.NewKeyStore(db), RetentionDays: cfg.RetentionDays, RetentionFromEnv: cfg.RetentionDaysSet, StartedAt: time.Now(), DatabasePath: cfg.DatabasePath, Google: google, Polar: polarSvc,
 		Notifications: notifier,

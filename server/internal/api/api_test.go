@@ -27,6 +27,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
 	"github.com/philippdormann/umago/server/internal/secret"
+	"github.com/philippdormann/umago/server/internal/segments"
 	"github.com/philippdormann/umago/server/internal/settings"
 	"github.com/philippdormann/umago/server/internal/sites"
 	"github.com/philippdormann/umago/server/internal/stats"
@@ -52,7 +53,7 @@ func newServer(t *testing.T, user, pass string) *Server {
 	s := &Server{
 		DB: db, Log: log, Sites: sites.New(db), Settings: settings.New(db), Writer: events.NewWriter(db, log),
 		Stats: stats.New(db), Favicons: favicons.New(db), Admin: auth.NewAdmin(user, pass, auth.NewSessionStore(db)),
-		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db), RetentionDays: 7,
+		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db), Segments: segments.New(db), RetentionDays: 7,
 		Annotations:   annotations.New(db),
 		GeoIP:         geoip.New(db, log),
 		Google:        searchconsole.NewService(searchconsole.NewStore(db, nil), searchconsole.NewClient("", ""), log),

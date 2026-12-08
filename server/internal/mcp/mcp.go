@@ -51,7 +51,7 @@ func NewServer(st Stores, version string) *sdk.Server {
 			"Every stats result includes a comparison with the equal window before it (delta_pct), a trend (second half of the window vs the first), and spikes (buckets far above the window's mean). " +
 			"Start with overview for all sites at once, then site_stats for detail, breakdown for full lists of pages, referrers, countries, devices, browsers, operating systems or events, and journey for the paths visits take through a site. " +
 			"activity returns a weekday-by-hour heatmap from the hourly rollups (UTC), with the busiest cell named in peak_weekday and peak_hour. " + "Sites can be referred to by id, name or domain. " +
-			"site_stats and breakdown accept filters, a map of dimension to key, which narrows everything to the visitors who matched every entry (a visitor who arrived from google.com and then browsed three pages contributes all three under ref=google.com; an empty ref means direct). Filtered views are computed from raw events, which are kept only for the retention period, so the answer may carry truncated=true with retention_days and previous_unavailable=true; say so rather than presenting a cut-short window as the full range. " +
+			"site_stats and breakdown accept filters, a map of dimension to key, which narrows everything to the visitors who matched every entry (a visitor who arrived from google.com and then browsed three pages contributes all three under ref=google.com; an empty ref means direct). They also accept conditions: a list of {dim, op, values} clauses for the operators is, is_not, contains and not_contains, with several values per dimension as alternatives; clauses combine with AND and can be mixed with the flat filters. Filtered views are computed from raw events, which are kept only for the retention period, so the answer may carry truncated=true with retention_days and previous_unavailable=true; say so rather than presenting a cut-short window as the full range. " +
 			"search_terms lists the Google search queries that brought clicks and impressions, from Search Console; it is only populated for sites the owner has connected, and Google's data trails by two to three days. " +
 			"revenue gives Polar sales for a site: totals, the previous window, a series, revenue per visitor, and revenue attributed to first-touch referrer, source, campaign, landing page, country and product. Revenue is net of discounts and tax, less refunds, in minor units (cents, pence) of the given currency; refunds reduce the day the order was placed. " +
 			"annotations lists the notes a site's owner pinned to moments on the traffic chart, with their time, text and colour; use it to explain a spike or dip. " +
@@ -336,10 +336,19 @@ func (t *tools) overview(ctx context.Context, _ *sdk.CallToolRequest, in Overvie
 
 // ---- site_stats ----
 
+// ConditionIn is the operator-aware filter shape accepted by site_stats and
+// breakdown, alongside the original flat filters map.
+type ConditionIn struct {
+	Dim    string   `json:"dim" jsonschema:"breakdown dimension, e.g. ref, country, page"`
+	Op     string   `json:"op,omitempty" jsonschema:"is, is_not, contains or not_contains; defaults to is"`
+	Values []string `json:"values" jsonschema:"alternatives within this clause; several values are ORed, clauses are ANDed"`
+}
+
 type SiteStatsIn struct {
-	Site    string            `json:"site" jsonschema:"site id, name or domain"`
-	Range   string            `json:"range,omitempty" jsonschema:"24h, 48h, 7d, 30d, 90d or 180d; default 7d"`
-	Filters map[string]string `json:"filters,omitempty" jsonschema:"narrow to visitors matching every entry, dimension to key, e.g. {\"ref\": \"google.com\", \"country\": \"GB\"}; an empty ref means direct. Filtered views come from raw events and only reach back as far as retention, so truncated may be set"`
+	Site       string            `json:"site" jsonschema:"site id, name or domain"`
+	Range      string            `json:"range,omitempty" jsonschema:"24h, 48h, 7d, 30d, 90d or 180d; default 7d"`
+	Filters    map[string]string `json:"filters,omitempty" jsonschema:"narrow to visitors matching every entry, dimension to key, e.g. {\"ref\": \"google.com\", \"country\": \"GB\"}; an empty ref means direct. Filtered views come from raw events and only reach back as far as retention, so truncated may be set"`
+	Conditions []ConditionIn     `json:"conditions,omitempty" jsonschema:"operator-aware clauses; each has dim, op (is, is_not, contains, not_contains) and values. Combined with filters and with each other using AND"`
 }
 
 type SiteStatsOut struct {
@@ -358,9 +367,13 @@ func (t *tools) siteStats(ctx context.Context, _ *sdk.CallToolRequest, in SiteSt
 		return nil, SiteStatsOut{}, err
 	}
 	now := t.st.Now()
+	conditions, err := t.conditions(in.Filters, in.Conditions)
+	if err != nil {
+		return nil, SiteStatsOut{}, err
+	}
 	var sum stats.Summary
-	if f := t.filters(in.Filters); len(f) > 0 {
-		sum, err = t.st.Stats.FilteredSummary(ctx, s.ID, rng, now, 10, f, t.retention(ctx))
+	if len(conditions) > 0 {
+		sum, err = t.st.Stats.SegmentedSummary(ctx, s.ID, rng, now, 10, conditions, t.retention(ctx))
 	} else {
 		sum, err = t.st.Stats.Summary(ctx, s.ID, rng, now, 10)
 	}
@@ -375,11 +388,12 @@ func (t *tools) siteStats(ctx context.Context, _ *sdk.CallToolRequest, in SiteSt
 // ---- breakdown ----
 
 type BreakdownIn struct {
-	Site    string            `json:"site" jsonschema:"site id, name or domain"`
-	Dim     string            `json:"dim" jsonschema:"page, ref, entry, exit, channel, country, region, language, device, browser, os, title, hostname, event, utm_source, utm_medium, utm_campaign, utm_content, utm_term, gclid, fbclid, msclkid, ttclid, li_fat_id, twclid or distinct_id"`
-	Range   string            `json:"range,omitempty" jsonschema:"24h, 48h, 7d, 30d, 90d or 180d; default 7d"`
-	Limit   int               `json:"limit,omitempty" jsonschema:"1-500, default 100"`
-	Filters map[string]string `json:"filters,omitempty" jsonschema:"narrow to visitors matching every entry, dimension to key; see site_stats"`
+	Site       string            `json:"site" jsonschema:"site id, name or domain"`
+	Dim        string            `json:"dim" jsonschema:"page, ref, entry, exit, channel, country, region, language, device, browser, os, title, hostname, event, utm_source, utm_medium, utm_campaign, utm_content, utm_term, gclid, fbclid, msclkid, ttclid, li_fat_id, twclid or distinct_id"`
+	Range      string            `json:"range,omitempty" jsonschema:"24h, 48h, 7d, 30d, 90d or 180d; default 7d"`
+	Limit      int               `json:"limit,omitempty" jsonschema:"1-500, default 100"`
+	Filters    map[string]string `json:"filters,omitempty" jsonschema:"narrow to visitors matching every entry, dimension to key; see site_stats"`
+	Conditions []ConditionIn     `json:"conditions,omitempty" jsonschema:"operator-aware clauses; see site_stats"`
 }
 
 type BreakdownOut struct {
@@ -451,9 +465,13 @@ func (t *tools) breakdown(ctx context.Context, _ *sdk.CallToolRequest, in Breakd
 	if limit > 500 {
 		limit = 500
 	}
+	conditions, err := t.conditions(in.Filters, in.Conditions)
+	if err != nil {
+		return nil, BreakdownOut{}, err
+	}
 	var rows []stats.Row
-	if f := t.filters(in.Filters); len(f) > 0 {
-		rows, err = t.st.Stats.FilteredBreakdown(ctx, s.ID, dim, rng, t.st.Now(), limit, 0, f, t.retention(ctx))
+	if len(conditions) > 0 {
+		rows, err = t.st.Stats.SegmentedBreakdown(ctx, s.ID, dim, rng, t.st.Now(), limit, 0, conditions, t.retention(ctx))
 	} else {
 		rows, err = t.st.Stats.Breakdown(ctx, s.ID, dim, rng, t.st.Now(), limit, 0)
 	}
@@ -614,6 +632,32 @@ func (t *tools) filters(in map[string]string) stats.Filters {
 		}
 	}
 	return f
+}
+
+// conditions merges the legacy flat filters map with operator-aware clauses.
+// An explicit clause for a dimension wins over its flat entry; both remain
+// subject to the same validation and bounds as a saved segment.
+func (t *tools) conditions(flat map[string]string, advanced []ConditionIn) (stats.Conditions, error) {
+	out := stats.Conditions{}
+	for _, c := range advanced {
+		dim := strings.ToLower(strings.TrimSpace(c.Dim))
+		if !stats.ValidDim(dim) {
+			return nil, fmt.Errorf("unknown filter dimension %q", c.Dim)
+		}
+		op := stats.NormalizeOp(c.Op)
+		if op == "" {
+			return nil, fmt.Errorf("filter op must be is, is_not, contains or not_contains, got %q", c.Op)
+		}
+		values := make([]string, 0, len(c.Values))
+		for _, v := range c.Values {
+			values = append(values, strings.TrimSpace(v))
+		}
+		if len(values) == 0 {
+			return nil, fmt.Errorf("filter for %s needs at least one value", dim)
+		}
+		out = append(out, stats.Condition{Dim: dim, Op: op, Values: values})
+	}
+	return append(out, t.filters(flat).Conditions()...).Normalize(), nil
 }
 
 func (t *tools) retention(ctx context.Context) int {

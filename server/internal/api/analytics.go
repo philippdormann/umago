@@ -43,8 +43,8 @@ func (s *Server) siteStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var sum stats.Summary
-	if filters := stats.ParseFilters(r.URL.Query()); len(filters) > 0 {
-		sum, err = s.Stats.FilteredSummaryCustom(r.Context(), st.ID, rng, from, to, bucket, now, 10, filters, s.retentionDays(r))
+	if conditions := stats.ParseConditions(r.URL.Query()); len(conditions) > 0 {
+		sum, err = s.Stats.SegmentedSummaryCustom(r.Context(), st.ID, rng, from, to, bucket, now, 10, conditions, s.retentionDays(r))
 	} else if rng == "custom" {
 		sum, err = s.Stats.SummaryCustom(r.Context(), st.ID, from, to, bucket, 10)
 	} else {
@@ -54,7 +54,7 @@ func (s *Server) siteStats(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	if cmp := strings.TrimSpace(r.URL.Query().Get("compare")); cmp != "" && len(sum.Filters) == 0 {
+	if cmp := strings.TrimSpace(r.URL.Query().Get("compare")); cmp != "" && len(sum.Filters) == 0 && len(sum.Conditions) == 0 {
 		sumFrom, err := time.Parse(time.RFC3339, sum.From)
 		if err != nil {
 			s.fail(w, err)
@@ -134,8 +134,8 @@ func (s *Server) siteBreakdown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rows []stats.Row
-	if filters := stats.ParseFilters(q); len(filters) > 0 {
-		rows, err = s.Stats.FilteredBreakdownCustom(r.Context(), st.ID, dim, from, to, p.limit, p.offset, filters)
+	if conditions := stats.ParseConditions(q); len(conditions) > 0 {
+		rows, err = s.Stats.SegmentedBreakdownCustom(r.Context(), st.ID, dim, from, to, p.limit, p.offset, conditions)
 	} else {
 		rows, err = s.Stats.BreakdownCustom(r.Context(), st.ID, dim, from, to, p.limit, p.offset)
 	}

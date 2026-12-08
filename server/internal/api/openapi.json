@@ -245,8 +245,8 @@
       "get": {
         "tags": ["analytics"],
         "summary": "Dashboard summary",
-        "description": "Totals, previous window, series and top-10 breakdowns. Empty range uses the site's default. 90m uses minute buckets from raw events; 24h/48h/7d are hourly and longer ranges are daily. An optional compare mode overlays another window: prev (default), week (weekday-matched whole weeks), year (same window last year) or custom (compare_from/compare_to, YYYY-MM-DD or RFC 3339). The overlay keeps the prev_series/prev_breakdowns field names. Any dim query param filters to matching visitors (raw events, retention-limited).",
-        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "$ref": "#/components/parameters/Compare" }, { "$ref": "#/components/parameters/CompareFrom" }, { "$ref": "#/components/parameters/CompareTo" }, { "$ref": "#/components/parameters/ShareQuery" }],
+        "description": "Totals, previous window, series and top-10 breakdowns. Empty range uses the site's default. 90m uses minute buckets from raw events; 24h/48h/7d are hourly and longer ranges are daily. An optional compare mode overlays another window: prev (default), week (weekday-matched whole weeks), year (same window last year) or custom (compare_from/compare_to, YYYY-MM-DD or RFC 3339). The overlay keeps the prev_series/prev_breakdowns field names. Any dim query param filters to matching visitors (raw events, retention-limited); saved segment conditions can be sent with ?f=.",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "$ref": "#/components/parameters/Compare" }, { "$ref": "#/components/parameters/CompareFrom" }, { "$ref": "#/components/parameters/CompareTo" }, { "$ref": "#/components/parameters/SegmentFilters" }, { "$ref": "#/components/parameters/ShareQuery" }],
         "responses": {
           "200": { "description": "site, live count and summary", "content": { "application/json": { "schema": { "type": "object", "properties": { "site": { "$ref": "#/components/schemas/Site" }, "live": { "type": "integer" }, "stats": { "$ref": "#/components/schemas/Summary" } } } } } } ,
           "400": { "description": "bad range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
@@ -310,7 +310,7 @@
       "get": {
         "tags": ["analytics"],
         "summary": "Full breakdown for one dimension",
-        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Dim" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "$ref": "#/components/parameters/Limit500" }, { "$ref": "#/components/parameters/Cursor" }, { "$ref": "#/components/parameters/ShareQuery" }],
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/Dim" }, { "$ref": "#/components/parameters/Range" }, { "$ref": "#/components/parameters/From" }, { "$ref": "#/components/parameters/To" }, { "$ref": "#/components/parameters/Limit500" }, { "$ref": "#/components/parameters/Cursor" }, { "$ref": "#/components/parameters/SegmentFilters" }, { "$ref": "#/components/parameters/ShareQuery" }],
         "responses": {
           "200": { "description": "rows best first", "content": { "application/json": { "schema": { "type": "object", "properties": { "dim": { "type": "string" }, "range": { "type": "string" }, "rows": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } } } } } },
           "400": { "description": "bad dim or range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
@@ -476,6 +476,63 @@
           "202": { "description": "queued", "content": { "application/json": { "schema": { "type": "object", "properties": { "queued": { "type": "boolean" } } } } } },
           "404": { "description": "no such rule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
+      }
+    },
+    "/api/v1/segments": {
+      "get": {
+        "tags": ["analytics"],
+        "summary": "List saved segments visible to the caller (site-wide plus personal)",
+        "parameters": [{ "name": "site", "in": "query", "required": true, "schema": { "type": "string" }, "description": "Site id" }],
+        "responses": {
+          "200": { "description": "segments", "content": { "application/json": { "schema": { "type": "object", "properties": { "segments": { "type": "array", "items": { "$ref": "#/components/schemas/Segment" } } } } } } },
+          "401": { "description": "login required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      },
+      "post": {
+        "tags": ["analytics"],
+        "summary": "Create a named segment with operator-aware filter conditions",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["site_id", "name", "conditions"],
+                "properties": {
+                  "site_id": { "type": "string" },
+                  "name": { "type": "string", "description": "1-80 characters" },
+                  "scope": { "type": "string", "enum": ["user", "site"], "default": "user", "description": "user = personal, site = shared with everyone who can access the site" },
+                  "conditions": { "type": "array", "items": { "$ref": "#/components/schemas/Condition" } }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Segment" } } } },
+          "422": { "description": "invalid", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/v1/segments/{sid}": {
+      "put": {
+        "tags": ["analytics"],
+        "summary": "Rename a segment and replace its conditions",
+        "parameters": [{ "$ref": "#/components/parameters/ShareId" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["name", "conditions"], "properties": { "name": { "type": "string" }, "conditions": { "type": "array", "items": { "$ref": "#/components/schemas/Condition" } } } } } }
+        },
+        "responses": {
+          "200": { "description": "updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Segment" } } } },
+          "403": { "description": "not your personal segment", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      },
+      "delete": {
+        "tags": ["analytics"],
+        "summary": "Delete a segment",
+        "parameters": [{ "$ref": "#/components/parameters/ShareId" }],
+        "responses": { "204": { "description": "deleted" } }
       }
     },
     "/api/v1/sites/{id}/journeys": {
@@ -934,6 +991,7 @@
       "ImportId": { "name": "id", "in": "path", "required": true, "description": "Import job id.", "schema": { "type": "string" } },
       "Slug": { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
       "ShareSlug": { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
+      "SegmentFilters": { "name": "f", "in": "query", "description": "JSON array of {dim, op, values} filter clauses (is, is_not, contains, not_contains). Flat ?dim=key parameters remain supported as is filters.", "schema": { "type": "string" } },
       "ShareQuery": { "name": "share", "in": "query", "description": "Public share slug: read-only access to this site's GET endpoints.", "schema": { "type": "string" } },
       "Range": { "name": "range", "in": "query", "description": "Empty uses the site's default range.", "schema": { "type": "string", "enum": ["", "90m", "24h", "48h", "7d", "30d", "90d", "180d", "custom"] } },
       "From": { "name": "from", "in": "query", "description": "YYYY-MM-DD or RFC 3339 timestamp, for range=custom.", "schema": { "type": "string" } },
@@ -947,6 +1005,17 @@
       "Dim": { "name": "dim", "in": "query", "required": true, "schema": { "$ref": "#/components/schemas/Dim" } }
     },
     "schemas": {
+      "Condition": { "type": "object", "required": ["dim", "op", "values"], "properties": {
+        "dim": { "$ref": "#/components/schemas/Dim" },
+        "op": { "type": "string", "enum": ["is", "is_not", "contains", "not_contains"] },
+        "values": { "type": "array", "items": { "type": "string" }, "description": "Alternatives within the clause; several values are ORed, clauses are ANDed." }
+      } },
+      "Segment": { "type": "object", "properties": {
+        "id": { "type": "string" }, "site_id": { "type": "string" }, "name": { "type": "string" },
+        "scope": { "type": "string", "enum": ["user", "site"] }, "user_id": { "type": "string" },
+        "conditions": { "type": "array", "items": { "$ref": "#/components/schemas/Condition" } },
+        "created_at": { "type": "string" }, "updated_at": { "type": "string" }
+      } },
       "Error": { "type": "object", "required": ["error", "message"], "properties": { "error": { "type": "string", "example": "not_found" }, "message": { "type": "string" } } },
       "Health": { "type": "object", "properties": { "status": { "type": "string" }, "version": { "type": "string" }, "queued_drops": { "type": "string" }, "database": { "type": "string" } } },
       "Theme": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "script_name": { "type": "string", "description": "Canonical snippet path: first entry of UMAGO_SCRIPT_NAMES" } } },

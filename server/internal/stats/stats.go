@@ -65,8 +65,11 @@ type Summary struct {
 	Markers    []Marker         `json:"markers"`
 	Breakdowns map[string][]Row `json:"breakdowns"`
 	// Set on filtered views, which come from raw events rather than rollups.
-	Filters   Filters `json:"filters,omitempty"`
-	Truncated bool    `json:"truncated,omitempty"` // range reached past retained raw events
+	// Filters is the flat projection for older clients; Conditions carries the
+	// full operator-aware definition (saved segments and multi-value filters).
+	Filters    Filters    `json:"filters,omitempty"`
+	Conditions Conditions `json:"conditions,omitempty"`
+	Truncated  bool       `json:"truncated,omitempty"` // range reached past retained raw events
 	// PreviousUnavailable means the comparison window fell outside retained
 	// raw events, so Previous is not a real zero.
 	PreviousUnavailable bool `json:"previous_unavailable,omitempty"`

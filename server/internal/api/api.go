@@ -36,6 +36,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
+	"github.com/philippdormann/umago/server/internal/segments"
 	"github.com/philippdormann/umago/server/internal/settings"
 	"github.com/philippdormann/umago/server/internal/sites"
 	"github.com/philippdormann/umago/server/internal/stats"
@@ -76,6 +77,8 @@ type Server struct {
 	Journeys *journeys.Store
 	// Annotations holds chart notes pinned to an instant.
 	Annotations *annotations.Store
+	// Segments holds named, reusable filters (personal and site-wide).
+	Segments *segments.Store
 	// GeoIP resolves IP location when its mode is country or city; nil or
 	// off means time-zone mapping only.
 	GeoIP *geoip.Store
@@ -249,6 +252,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/sites/{id}/notifications/{rid}", s.adminAuth(s.updateNotification))
 	mux.Handle("DELETE /api/v1/sites/{id}/notifications/{rid}", s.adminAuth(s.deleteNotification))
 	mux.Handle("POST /api/v1/sites/{id}/notifications/{rid}/test", s.adminAuth(s.testNotification))
+	// Saved segments: personal (per user) and site-wide, listed by ?site=.
+	mux.Handle("GET /api/v1/segments", s.adminAuth(s.listSegments))
+	mux.Handle("POST /api/v1/segments", s.adminAuth(s.createSegment))
+	mux.Handle("PUT /api/v1/segments/{sid}", s.adminAuth(s.updateSegment))
+	mux.Handle("DELETE /api/v1/segments/{sid}", s.adminAuth(s.deleteSegment))
 	mux.HandleFunc("POST /api/v1/polar/webhook/{id}", s.polarWebhook)
 	mux.Handle("GET /api/v1/favicon", s.adminAuth(s.refFavicon))
 	mux.Handle("GET /api/v1/status", s.adminAuth(s.status))
@@ -1173,7 +1181,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, annotations.ErrNotFound), errors.Is(err, users.ErrNotFound), errors.Is(err, notifications.ErrNotFound):
+	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, annotations.ErrNotFound), errors.Is(err, users.ErrNotFound), errors.Is(err, notifications.ErrNotFound), errors.Is(err, segments.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, polar.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())
@@ -1183,7 +1191,9 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "reconnect", err.Error())
 	case strings.HasPrefix(err.Error(), "google returned"):
 		writeError(w, http.StatusBadGateway, "google", err.Error())
-	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, annotations.ErrInvalid), errors.Is(err, users.ErrInvalid), errors.Is(err, mail.ErrInvalid), errors.Is(err, notifications.ErrInvalid):
+	case errors.Is(err, segments.ErrForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, annotations.ErrInvalid), errors.Is(err, segments.ErrInvalid), errors.Is(err, users.ErrInvalid), errors.Is(err, mail.ErrInvalid), errors.Is(err, notifications.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	default:
 		s.Log.Error("http.error", "error", err.Error())

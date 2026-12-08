@@ -1,6 +1,6 @@
 <script lang="ts">
   // Per-site dashboard: metrics, chart, breakdowns, world map, settings.
-  import { api, DEFAULT_RANGE, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
+  import { api, conditionsFromURL, DEFAULT_RANGE, flatFilters, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Condition, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type Operator, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
   import { setAccentOverride } from '../lib/accent'
   import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
   import { pageIn, panel } from '../lib/motion'
@@ -20,6 +20,7 @@
   import { loadScriptName, setScriptName, snippetFor } from '../lib/script.svelte'
   import { confirmAction } from '../lib/confirm.svelte'
   import { pushToast } from '../lib/toast.svelte'
+  import SegmentsPanel from '../lib/ui/SegmentsPanel.svelte'
 
   let { id }: { id: string } = $props()
   let site = $state<Site | null>(null)
@@ -55,38 +56,41 @@
     compare = i === compareModes.length - 1 ? '' : compareModes[i + 1]
   }
   let error = $state('')
-  // Click-to-filter: dimension to key, mirrored into the URL so back and
-  // share work. Filtered views come from raw events, so the server may
-  // truncate them to the retention window.
+  // Click-to-filter, saved segments and operator-aware filters share one
+  // condition list. It travels in the URL as JSON in ?f, so views stay
+  // shareable; old flat ?dim=key links are read back as "is" conditions.
+  // Filtered views come from raw events, so the server may truncate them to
+  // the retention window.
   const DIMS: Dim[] = ['page', 'ref', 'entry', 'exit', 'channel', 'country', 'region', 'language', 'device', 'browser', 'os', 'title', 'hostname', 'tag', 'event', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'fbclid', 'msclkid', 'ttclid', 'li_fat_id', 'twclid', 'distinct_id']
-  function filtersFromURL(): Filters {
-    const q = new URLSearchParams(location.search)
-    const f: Filters = {}
-    for (const d of DIMS) if (q.has(d)) f[d] = q.get(d) ?? ''
-    return f
-  }
-  let filters = $state<Filters>(filtersFromURL())
-  const hasFilters = $derived(Object.keys(filters).length > 0)
-  function setFilters(next: Filters) {
-    filters = next
+  let conditions = $state<Condition[]>(conditionsFromURL(location.search, DIMS))
+  const filters = $derived<Filters>(flatFilters(conditions))
+  const hasFilters = $derived(conditions.length > 0)
+  function setConditions(next: Condition[]) {
+    conditions = next
     const q = new URLSearchParams(location.search)
     for (const d of DIMS) q.delete(d)
-    for (const [d, k] of Object.entries(next)) if (k !== undefined) q.set(d, k)
+    q.delete('f')
+    if (next.length) q.set('f', JSON.stringify(next))
     const s = q.toString()
     history.pushState(null, '', location.pathname + (s ? '?' + s : ''))
   }
   function toggleFilter(dim: Dim, key: string) {
-    const next = { ...filters }
-    if (next[dim] === key) delete next[dim]
-    else next[dim] = key
-    setFilters(next)
+    const current = conditions.filter((c) => c.dim === dim && c.op === 'is' && c.values.length === 1)
+    const rest = conditions.filter((c) => !(c.dim === dim && c.op === 'is' && c.values.length === 1))
+    if (current.length === 1 && current[0].values[0] === key) setConditions(rest)
+    else setConditions([...rest, { dim, op: 'is', values: [key] }])
+  }
+  function removeValue(cond: Condition, value: string) {
+    const values = cond.values.filter((v) => v !== value)
+    setConditions(values.length ? conditions.map((c) => (c === cond ? { ...c, values } : c)) : conditions.filter((c) => c !== cond))
   }
   const select = (dim: Dim) => (r: BarRow) => toggleFilter(dim, r.key === '∅' ? '' : r.key === 'direct' ? '' : r.key === 'XX' ? '' : r.key)
   $effect(() => {
-    const onPop = () => (filters = filtersFromURL())
+    const onPop = () => (conditions = conditionsFromURL(location.search, DIMS))
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   })
+  const OP_LABEL: Record<Operator, string> = { is: 'is', is_not: 'is not', contains: 'contains', not_contains: 'does not contain' }
   const filterLabel = (dim: Dim, key: string) =>
     dim === 'country' ? countryName(key) || 'Unknown' : dim === 'ref' ? key || 'Direct' : key || 'Unknown'
   const FILTER_DIM: Record<Dim, string> = {
@@ -693,7 +697,7 @@
   // The window already asked for, so resolving the opening range below does
   // not fire the same query a second time.
   let requested = ''
-  const windowKey = () => JSON.stringify([range, customFrom, customTo, effectiveCompare, compareFrom, compareTo, filters])
+  const windowKey = () => JSON.stringify([range, customFrom, customTo, effectiveCompare, compareFrom, compareTo, conditions])
 
   async function load() {
     if (range === 'custom' && (!customFrom || !customTo)) return
@@ -702,6 +706,7 @@
         compare: effectiveCompare || undefined,
         compareFrom,
         compareTo,
+        conditions,
         ...rangeOpts,
       })
       site = r.site
@@ -873,7 +878,7 @@
       return
     }
     api
-      .breakdown(id, dim, range || DEFAULT_RANGE, filters, rangeOpts)
+      .breakdown(id, dim, range || DEFAULT_RANGE, filters, { ...rangeOpts, conditions })
       .then((r) => (modalRows = toRows(dim, r.rows)))
       .catch((e: any) => (error = e.message))
   }
@@ -1297,15 +1302,23 @@
     </div>
   </div>
 
+  <div class="segments-bar">
+    <SegmentsPanel siteID={id} {conditions} apply={setConditions} {canWrite} />
+  </div>
+
   {#if hasFilters}
     <div class="filters" transition:panel>
       <span class="filters-label">Showing visitors who match</span>
-      {#each Object.entries(filters) as [dim, key] (dim)}
-        <button type="button" class="chip" onclick={() => toggleFilter(dim as Dim, key ?? '')} title="Remove filter">
-          <span class="chip-dim">{FILTER_DIM[dim as Dim]}</span>{filterLabel(dim as Dim, key ?? '')}<span class="chip-x">×</span>
-        </button>
+      {#each conditions as cond (cond.dim)}
+        {#each cond.values as value (`${cond.dim}:${value}`)}
+          <button type="button" class="chip" onclick={() => removeValue(cond, value)} title="Remove filter">
+            <span class="chip-dim">{FILTER_DIM[cond.dim]}</span>
+            <span class="chip-op">{OP_LABEL[cond.op]}</span>
+            {filterLabel(cond.dim, value)}<span class="chip-x">×</span>
+          </button>
+        {/each}
       {/each}
-      <button type="button" class="plain" onclick={() => setFilters({})}>Clear</button>
+      <button type="button" class="plain" onclick={() => setConditions([])}>Clear all</button>
       <span class="filters-note">
         {#if stats.truncated}Filters read raw events, kept {stats.retention_days} days, so this range is cut short. Raise retention in Settings to filter further back.{:else}Realtime, revenue and search terms cannot be filtered; revenue and search terms are hidden.{/if}
       </span>
@@ -1721,11 +1734,13 @@
   .prop:hover { box-shadow: inset 0 0 0 1px var(--up-border-control); }
   .prop:disabled { opacity: 0.5; cursor: default; }
 
-  .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: -12px; }
+  .segments-bar { display: flex; align-items: center; min-height: 22px; margin-top: 8px; }
+  .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
   .filters-label { font: var(--up-type-meta); color: var(--up-text-muted); }
   .chip { display: inline-flex; align-items: center; gap: 6px; font: var(--up-type-meta); color: var(--up-ink); background: var(--up-accent-tint); border: none; border-radius: var(--up-radius-pill); padding: 4px 8px 4px 10px; cursor: pointer; }
   .chip:hover { box-shadow: inset 0 0 0 1px var(--up-accent); }
   .chip-dim { color: var(--up-text-muted); }
+  .chip-op { color: var(--up-accent-hover); }
   .chip-x { color: var(--up-text-muted); font-size: 14px; line-height: 1; }
   .filters .plain { margin-left: 4px; }
   .filters-note { font: var(--up-type-meta); color: var(--up-text-muted); width: 100%; }
