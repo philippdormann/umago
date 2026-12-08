@@ -1,8 +1,12 @@
 package stats
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/philippdormann/umago/server/internal/database"
+	"github.com/philippdormann/umago/server/internal/ids"
 )
 
 func TestWindow(t *testing.T) {
@@ -39,5 +43,49 @@ func TestValidRange(t *testing.T) {
 		if ValidRange(r) {
 			t.Errorf("%s should not be valid", r)
 		}
+	}
+}
+
+func TestSessionsEntryExit(t *testing.T) {
+	db, err := database.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	base := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
+	at := func(m int) string { return ids.Format(base.Add(time.Duration(m) * time.Minute)) }
+	hit := func(visit string, m int, kind, path, country, browser, device string) {
+		t.Helper()
+		_, err := db.Exec(`INSERT INTO events (site_id, ts, kind, path, country, browser, device, visitor, visit_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			"site_1", at(m), kind, path, country, browser, device, "visitor_1", visit)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Visit a starts before the window: its entry still comes from the first
+	// pageview of the visit. Visit b has an event but no pageview.
+	hit("visit_a", -10, "pageview", "/early", "GB", "Chrome", "Desktop")
+	hit("visit_a", 0, "pageview", "/a", "GB", "Chrome", "Desktop")
+	hit("visit_a", 5, "event", "/a", "GB", "Chrome", "Desktop")
+	hit("visit_a", 10, "pageview", "/b", "GB", "Chrome", "Desktop")
+	hit("visit_b", 20, "event", "/x", "US", "Safari", "Mobile")
+
+	rows, err := New(db).Sessions(context.Background(), "site_1", base.Add(-5*time.Minute), base.Add(time.Hour), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	b, a := rows[0], rows[1] // newest first
+	if a.VisitID != "visit_a" || a.Entry != "/early" || a.Exit != "/b" || a.Pageviews != 2 || a.Events != 1 || a.Duration != 10*60 {
+		t.Fatalf("visit a: %+v", a)
+	}
+	if a.Country != "GB" || a.Browser != "Chrome" || a.Device != "Desktop" {
+		t.Fatalf("visit a attributes: %+v", a)
+	}
+	if b.VisitID != "visit_b" || b.Entry != "" || b.Exit != "" || b.Pageviews != 0 || b.Events != 1 || b.Duration != 0 {
+		t.Fatalf("visit b: %+v", b)
 	}
 }
