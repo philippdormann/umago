@@ -171,7 +171,8 @@ func (s *Service) SetProperty(ctx context.Context, siteID, property string) erro
 	return nil
 }
 
-// Disconnect revokes the grant and forgets everything.
+// Disconnect revokes the grant and forgets everything. The row is deleted
+// even when Google cannot be reached, so the user can always reconnect.
 func (s *Service) Disconnect(ctx context.Context, siteID string) error {
 	c, err := s.Store.Get(ctx, siteID)
 	if err != nil {
@@ -179,7 +180,9 @@ func (s *Service) Disconnect(ctx context.Context, siteID string) error {
 	}
 	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	s.Client.Revoke(rctx, c.RefreshToken)
+	if err := s.Client.Revoke(rctx, c.RefreshToken); err != nil {
+		s.Log.Warn("searchconsole.revoke_failed", "site", siteID, "error", err.Error())
+	}
 	return s.Store.Delete(ctx, siteID)
 }
 

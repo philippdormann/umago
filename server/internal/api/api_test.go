@@ -42,7 +42,7 @@ func newServer(t *testing.T, user, pass string) *Server {
 		Stats: stats.New(db), Favicons: favicons.New(db), Admin: auth.NewAdmin(user, pass, auth.NewSessionStore(db)),
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db), RetentionDays: 7,
 		GeoIP:  geoip.New(db, log),
-		Google: searchconsole.NewService(searchconsole.NewStore(db), searchconsole.NewClient("", ""), log),
+		Google: searchconsole.NewService(searchconsole.NewStore(db, nil), searchconsole.NewClient("", ""), log),
 		Polar:  polar.NewService(polar.NewStore(db), polar.NewClient(), log),
 	}
 	s.Writer.Enrich = s.EnrichBatch

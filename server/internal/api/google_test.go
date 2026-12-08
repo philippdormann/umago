@@ -1,21 +1,38 @@
 package api
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/philippdormann/umago/server/internal/searchconsole"
+	"github.com/philippdormann/umago/server/internal/secret"
 )
 
-// fakeGoogle stands in for the OAuth and Search Console endpoints.
-func fakeGoogle(t *testing.T) *httptest.Server {
+// fakeGoogle stands in for the OAuth and Search Console endpoints and
+// remembers which tokens were revoked.
+type googleFake struct {
+	*httptest.Server
+	mu      sync.Mutex
+	revoked []string
+}
+
+func (f *googleFake) revokedTokens() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.revoked...)
+}
+
+func fakeGoogle(t *testing.T) *googleFake {
 	t.Helper()
+	f := &googleFake{}
 	idToken := "h." + base64.RawURLEncoding.EncodeToString([]byte(`{"email":"chris@example.com"}`)) + ".s"
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +54,13 @@ func fakeGoogle(t *testing.T) *httptest.Server {
 			http.Error(w, "bad grant", 400)
 		}
 	})
-	mux.HandleFunc("POST /revoke", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+	mux.HandleFunc("POST /revoke", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		f.mu.Lock()
+		f.revoked = append(f.revoked, r.Form.Get("token"))
+		f.mu.Unlock()
+		w.WriteHeader(200)
+	})
 	mux.HandleFunc("GET /webmasters/v3/sites", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"siteEntry":[{"siteUrl":"https://other.example/","permissionLevel":"siteOwner"},{"siteUrl":"sc-domain:example.com","permissionLevel":"siteOwner"},{"siteUrl":"sc-domain:nope.example","permissionLevel":"siteUnverifiedUser"}]}`))
 	})
@@ -51,18 +74,22 @@ func fakeGoogle(t *testing.T) *httptest.Server {
 			{"keys":["2026-09-02","umago analytics"],"clicks":7,"impressions":60,"position":2.8},
 			{"keys":["2026-09-02","self hosted analytics"],"clicks":2,"impressions":90,"position":9.1}]}`))
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
+	f.Server = httptest.NewServer(mux)
+	t.Cleanup(f.Close)
+	return f
 }
 
 func TestGoogleSearchConsole(t *testing.T) {
 	s := newServer(t, "chris", "correct-horse")
 	s.Now = func() time.Time { return time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC) }
 	g := fakeGoogle(t)
+	box, err := secret.New(bytes.Repeat([]byte("k"), secret.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
 	client := searchconsole.NewClient("cid", "secret")
 	client.AuthURL, client.TokenURL, client.RevokeURL, client.APIURL = g.URL+"/auth", g.URL+"/token", g.URL+"/revoke", g.URL
-	s.Google = searchconsole.NewService(searchconsole.NewStore(s.DB), client, s.Log)
+	s.Google = searchconsole.NewService(searchconsole.NewStore(s.DB, box), client, s.Log)
 	s.Google.Now = s.Now
 	h := s.Handler()
 	admin := func(method, path string, body any) *httptestRecorder {
@@ -107,8 +134,12 @@ func TestGoogleSearchConsole(t *testing.T) {
 		t.Fatalf("consent url: %s", rr.Header().Get("Location"))
 	}
 	q := consent.Query()
-	if q.Get("client_id") != "cid" || q.Get("access_type") != "offline" || q.Get("prompt") != "consent" || !strings.Contains(q.Get("scope"), "webmasters.readonly") {
+	if q.Get("client_id") != "cid" || q.Get("access_type") != "offline" || q.Get("prompt") != "consent" {
 		t.Fatalf("consent params: %v", q)
+	}
+	// Minimal scopes: read-only Search Console access plus the account email.
+	if scope := q.Get("scope"); scope != "https://www.googleapis.com/auth/webmasters.readonly openid email" {
+		t.Fatalf("scope must stay minimal: %q", scope)
 	}
 	state := q.Get("state")
 
@@ -143,6 +174,14 @@ func TestGoogleSearchConsole(t *testing.T) {
 	if strings.Contains(rr.Body.String(), "rt-1") {
 		t.Fatalf("refresh token must never be returned: %s", rr.Body)
 	}
+	// At rest, the refresh token is sealed, never stored as Google sent it.
+	var stored string
+	if err := s.DB.QueryRow(`SELECT refresh_token FROM google_connections WHERE site_id = ?`, site.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored == "rt-1" || !secret.Encrypted(stored) {
+		t.Fatalf("refresh token must be encrypted at rest, got %q", stored)
+	}
 
 	rr = admin("GET", "/api/v1/sites/"+site.ID+"/search-terms?range=7d", nil)
 	var terms struct {
@@ -166,9 +205,12 @@ func TestGoogleSearchConsole(t *testing.T) {
 		t.Fatalf("rows should be cleared: %s", rr.Body)
 	}
 
-	// Disconnect forgets everything.
+	// Disconnect revokes the grant and forgets everything.
 	if rr := admin("DELETE", "/api/v1/sites/"+site.ID+"/google", nil); rr.Code != 204 {
 		t.Fatalf("disconnect: %d %s", rr.Code, rr.Body)
+	}
+	if revoked := g.revokedTokens(); len(revoked) != 1 || revoked[0] != "rt-1" {
+		t.Fatalf("disconnect must revoke the refresh token, got %v", revoked)
 	}
 	rr = admin("GET", "/api/v1/sites/"+site.ID+"/google", nil)
 	if !strings.Contains(rr.Body.String(), `"connected":false`) {

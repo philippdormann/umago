@@ -46,6 +46,11 @@ type Config struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 
+	// EncryptionKey seals third-party OAuth tokens before they are stored,
+	// so a database dump or backup does not expose them. Empty keeps the
+	// old plaintext behaviour. Generate one with: openssl rand -base64 32
+	EncryptionKey string
+
 	// ScriptNames are the paths (relative to the site root, e.g.
 	// "umago.js,a.min.js") the tracking snippet is served from. The
 	// first entry is the canonical one shown in the dashboard snippet.
@@ -83,6 +88,7 @@ func Load() (Config, error) {
 
 		GoogleClientID:     strings.TrimSpace(env("UMAGO_GOOGLE_CLIENT_ID", "")),
 		GoogleClientSecret: strings.TrimSpace(env("UMAGO_GOOGLE_CLIENT_SECRET", "")),
+		EncryptionKey:      strings.TrimSpace(env("UMAGO_ENCRYPTION_KEY", "")),
 		ScriptNames:        []string{"umago.js"},
 	}
 	if v := os.Getenv("UMAGO_PORT"); v != "" {

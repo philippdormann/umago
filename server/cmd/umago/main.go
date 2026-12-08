@@ -28,6 +28,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
+	"github.com/philippdormann/umago/server/internal/secret"
 	"github.com/philippdormann/umago/server/internal/settings"
 	"github.com/philippdormann/umago/server/internal/sites"
 	"github.com/philippdormann/umago/server/internal/stats"
@@ -90,9 +91,22 @@ func run() error {
 	fetcher := favicons.New(db)
 
 	st := settings.New(db)
-	google := searchconsole.NewService(searchconsole.NewStore(db), searchconsole.NewClient(cfg.GoogleClientID, cfg.GoogleClientSecret), log)
+	box, err := secret.FromString(cfg.EncryptionKey)
+	if err != nil {
+		return fmt.Errorf("UMAGO_ENCRYPTION_KEY: %w", err)
+	}
+	googleStore := searchconsole.NewStore(db, box)
+	if box != nil {
+		if err := googleStore.SealAll(ctx); err != nil {
+			return fmt.Errorf("encrypt stored google tokens: %w", err)
+		}
+	}
+	google := searchconsole.NewService(googleStore, searchconsole.NewClient(cfg.GoogleClientID, cfg.GoogleClientSecret), log)
 	if google.Configured() {
 		log.Info("google.enabled", "callback", "/api/v1/google/callback")
+		if box == nil {
+			log.Warn("google.tokens_unencrypted", "hint", "set UMAGO_ENCRYPTION_KEY to encrypt stored OAuth tokens at rest")
+		}
 	}
 	polarSvc := polar.NewService(polar.NewStore(db), polar.NewClient(), log)
 	polarSvc.Domain = func(ctx context.Context, id string) string {

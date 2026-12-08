@@ -295,6 +295,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_MCP_TOKEN` | | Optional fixed bearer token for the [MCP endpoint](#mcp-for-ai-agents); 16+ characters. Tokens minted in Settings work without it |
 | `UMAGO_GOOGLE_CLIENT_ID` | | OAuth client for [Google Search Console](#google-search-terms); set together with the secret |
 | `UMAGO_GOOGLE_CLIENT_SECRET` | | |
+| `UMAGO_ENCRYPTION_KEY` | | 32-byte key (base64 or 64 hex characters, e.g. `openssl rand -base64 32`) that encrypts stored OAuth tokens at rest. Unset keeps the old plaintext storage; losing the key means reconnecting Google |
 | `UMAGO_SCRIPT_NAMES` | `umago.js` | Comma-separated top-level `.js` aliases the snippet is served from (e.g. `a.min.js,b.js`). First entry is canonical; every alias serves identical bytes and derives `/api/v1/collect` from its own URL |
 | `UMAGO_GEOIP_PATH` | | `.mmdb` file on disk, winning over the database stored from Settings. Either way lookups stay off unless the mode enables them |
 | `UMAGO_GEOIP_MODE` | `off` | Pins location detail to `off`, `country` or `city`; overrides Settings |
@@ -313,7 +314,7 @@ Google strips the query from the referrer, so the only way to see which searches
 4. On the OAuth consent screen, add your Google account as a test user, or publish the app. While the app is in *Testing*, Google expires the grant after seven days and Umago shows **Reconnect Google**; publishing removes that limit (no verification needed for your own use, you just click through an "unverified app" warning once).
 5. Open a site, **Settings**, **Connect Google Search Console**. Umago picks the property matching the domain, preferring a domain property (`sc-domain:`) over URL-prefix ones, and asks you to choose if none matches.
 
-Only the `webmasters.readonly` scope is requested. The refresh token is stored in the database alongside everything else; disconnecting revokes it with Google and deletes the stored terms.
+Only the `webmasters.readonly`, `openid` and `email` scopes are requested. The refresh token is stored in the database, encrypted with AES-256-GCM when `UMAGO_ENCRYPTION_KEY` is set (legacy plaintext rows are encrypted on the next start); disconnecting revokes it with Google and deletes the stored terms.
 
 ## Filtering
 
@@ -344,7 +345,7 @@ Both compose samples work as Git-based applications. Pick `docker-compose.sqlite
 3. Add your domain with HTTPS pointing at port `8080`. For Postgres the `postgres` service needs no domain; it stays on the internal network.
 4. Deploy, open the domain, and sign in. Use `https://umago.example.com/umago.js` in your tracking snippet.
 
-`UMAGO_LOG_LEVEL` defaults to `info`. Leave `UMAGO_RETENTION_DAYS` empty to use the dashboard's saved retention setting (7 days initially); setting it explicitly overrides the dashboard. `UMAGO_MCP_TOKEN` is optional and must be at least 16 characters when set. For Google Search Console, set both `UMAGO_GOOGLE_CLIENT_ID` and `UMAGO_GOOGLE_CLIENT_SECRET`, using `https://umago.example.com/api/v1/google/callback` as the OAuth redirect URI.
+`UMAGO_LOG_LEVEL` defaults to `info`. Leave `UMAGO_RETENTION_DAYS` empty to use the dashboard's saved retention setting (7 days initially); setting it explicitly overrides the dashboard. `UMAGO_MCP_TOKEN` is optional and must be at least 16 characters when set. For Google Search Console, set both `UMAGO_GOOGLE_CLIENT_ID` and `UMAGO_GOOGLE_CLIENT_SECRET`, using `https://umago.example.com/api/v1/google/callback` as the OAuth redirect URI. `UMAGO_ENCRYPTION_KEY` optionally encrypts the stored Google refresh token at rest.
 
 The existing Dockerfile supplies the `/health` check. Keep the data volume (`./data` or `pgdata`) when redeploying to preserve analytics.
 
