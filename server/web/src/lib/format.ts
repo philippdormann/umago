@@ -63,18 +63,19 @@ const dayHour = new Intl.DateTimeFormat('en', { weekday: 'short', hour: 'numeric
 const longDay = new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric' })
 
 /** Label for a series point given the bucket size and range. */
-export function fmtPoint(iso: string, bucket: 'hour' | 'day', range: string): string {
+export function fmtPoint(iso: string, bucket: 'minute' | 'hour' | 'day', range: string): string {
   const d = new Date(iso)
   if (bucket === 'day') return longDay.format(d)
-  if (range === '24h') return hour.format(d)
+  if (bucket === 'minute' || range === '24h' || range === '90m') return hour.format(d)
   return `${short.format(d)} ${hour.format(d)}`
 }
 
 export const fmtDay = (iso: string) => short.format(new Date(iso))
 export const fmtDayHour = (iso: string) => dayHour.format(new Date(iso))
 
-export const RANGE_LABEL: Record<string, string> = { '24h': '24h', '48h': '48h', '7d': '7d', '30d': '30d', '90d': '90d', '180d': '180d' }
+export const RANGE_LABEL: Record<string, string> = { '90m': '90m', '24h': '24h', '48h': '48h', '7d': '7d', '30d': '30d', '90d': '90d', '180d': '180d' }
 export const RANGE_START: Record<string, string> = {
+  '90m': '90 minutes ago',
   '24h': '24 hours ago',
   '48h': '48 hours ago',
   '7d': '7 days ago',

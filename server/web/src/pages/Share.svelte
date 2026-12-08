@@ -1,6 +1,6 @@
 <script lang="ts">
   // Public read-only dashboard for a share link. No login, no settings.
-  import { api, DEFAULT_RANGE, isRange, RANGES, type Range, type Summary } from '../lib/api'
+  import { api, DEFAULT_RANGE, isRange, RANGES, type Annotation, type Range, type Summary } from '../lib/api'
   import { countryName, fmtNum, fmtRatio } from '../lib/format'
   import { pushToast } from '../lib/toast.svelte'
   import AreaChart from '../lib/ui/AreaChart.svelte'
@@ -13,6 +13,7 @@
   let name = $state('')
   let domain = $state('')
   let stats = $state<Summary | null>(null)
+  let annotations = $state<Annotation[]>([])
   let live = $state(0)
   let missing = $state(false)
   let failed = $state(false)
@@ -34,6 +35,7 @@
       name = r.site.name
       domain = r.site.domain
       stats = r.stats
+      annotations = r.annotations ?? []
       live = r.live
       document.title = `${r.site.name} · Umago`
       if (!range) {
@@ -105,7 +107,7 @@
         <MetricStat label="Views / visitor" value={fmtRatio(stats.totals.pageviews, stats.totals.visitors)} />
       </div>
     </div>
-    <AreaChart series={stats.series} markers={[]} bucket={stats.bucket} range={chartRange} />
+    <AreaChart series={stats.series} markers={[]} {annotations} bucket={stats.bucket} range={chartRange} />
     <div class="grid">
       <BarList title="Pages" rows={pages.slice(0, 10)} empty="No page views yet" />
       <BarList title="Referrers" rows={refs.slice(0, 10)} empty="No referrers yet" />

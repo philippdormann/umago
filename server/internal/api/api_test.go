@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/annotations"
 	"github.com/philippdormann/umago/server/internal/auth"
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/events"
@@ -41,9 +42,10 @@ func newServer(t *testing.T, user, pass string) *Server {
 		DB: db, Log: log, Sites: sites.New(db), Settings: settings.New(db), Writer: events.NewWriter(db, log),
 		Stats: stats.New(db), Favicons: favicons.New(db), Admin: auth.NewAdmin(user, pass, auth.NewSessionStore(db)),
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db), RetentionDays: 7,
-		GeoIP:  geoip.New(db, log),
-		Google: searchconsole.NewService(searchconsole.NewStore(db, nil), searchconsole.NewClient("", ""), log),
-		Polar:  polar.NewService(polar.NewStore(db), polar.NewClient(), log),
+		Annotations: annotations.New(db),
+		GeoIP:       geoip.New(db, log),
+		Google:      searchconsole.NewService(searchconsole.NewStore(db, nil), searchconsole.NewClient("", ""), log),
+		Polar:       polar.NewService(polar.NewStore(db), polar.NewClient(), log),
 	}
 	s.Writer.Enrich = s.EnrichBatch
 	return s

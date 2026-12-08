@@ -14,8 +14,9 @@ import (
 	"time"
 )
 
-// Ranges the dashboard supports.
-var Ranges = []string{"24h", "48h", "7d", "30d", "90d", "180d"}
+// Ranges the dashboard supports. Short ranges use minute buckets read from
+// raw events; the longer ones use hourly or daily rollups.
+var Ranges = []string{"90m", "24h", "48h", "7d", "30d", "90d", "180d"}
 
 // DefaultRange is used when a request, or a site, names no range.
 const DefaultRange = "7d"
@@ -57,7 +58,7 @@ type Summary struct {
 	Range      string           `json:"range"`
 	From       string           `json:"from"`
 	To         string           `json:"to"`
-	Bucket     string           `json:"bucket"` // hour | day
+	Bucket     string           `json:"bucket"` // minute | hour | day
 	Totals     Totals           `json:"totals"`
 	Previous   Totals           `json:"previous"` // the equal window before From
 	Series     []Point          `json:"series"`
@@ -70,7 +71,12 @@ type Summary struct {
 	// raw events, so Previous is not a real zero.
 	PreviousUnavailable bool `json:"previous_unavailable,omitempty"`
 	RetentionDays       int  `json:"retention_days,omitempty"`
-	// Set with compare=prev: the full previous window for overlay mode.
+	// Set with a compare mode: the comparison window for overlay mode. The
+	// JSON names stay as prev_* for clients written before week/year/custom
+	// comparisons existed.
+	CompareKind        string           `json:"compare_kind,omitempty"`
+	CompareFrom        string           `json:"compare_from,omitempty"`
+	CompareTo          string           `json:"compare_to,omitempty"`
 	PreviousSeries     []Point          `json:"prev_series,omitempty"`
 	PreviousBreakdowns map[string][]Row `json:"prev_breakdowns,omitempty"`
 }
@@ -79,6 +85,9 @@ type Summary struct {
 func Window(rng string, now time.Time) (from, to time.Time, bucket string) {
 	now = now.UTC()
 	switch rng {
+	case "90m":
+		to = now.Truncate(time.Minute).Add(time.Minute)
+		return to.Add(-90 * time.Minute), to, "minute"
 	case "24h":
 		to = now.Truncate(time.Hour).Add(time.Hour)
 		return to.Add(-24 * time.Hour), to, "hour"
@@ -113,19 +122,26 @@ func ValidRange(r string) bool {
 	return false
 }
 
-// ParseCustom reads from/to YYYY-MM-DD dates for range=custom. to is
-// inclusive: the window covers whole days [from, to+1day).
+// ParseCustom reads from/to for range=custom. Dates are YYYY-MM-DD with an
+// inclusive to (whole days); RFC 3339 timestamps mark exact instants. Short
+// windows get finer buckets, down to minutes.
 func ParseCustom(q map[string]string) (from, to time.Time, bucket string, ok bool) {
-	f, tok := parseDay(q["from"]), parseDay(q["to"])
-	if f.IsZero() || tok.IsZero() || tok.Before(f) || tok.Sub(f) > 366*24*time.Hour {
+	f, okf := parseInstant(q["from"])
+	t, okt := parseInstant(q["to"])
+	if d := parseDay(q["to"]); !d.IsZero() {
+		t, okt = d.AddDate(0, 0, 1), true // date-only ends are inclusive
+	}
+	if !okf || !okt || !t.After(f) || t.Sub(f) > 366*24*time.Hour {
 		return time.Time{}, time.Time{}, "", false
 	}
-	to = tok.AddDate(0, 0, 1)
 	bucket = "day"
-	if to.Sub(f) <= 3*24*time.Hour {
+	switch span := t.Sub(f); {
+	case span <= 3*time.Hour:
+		bucket = "minute"
+	case span <= 3*24*time.Hour:
 		bucket = "hour"
 	}
-	return f, to, bucket, true
+	return f, t, bucket, true
 }
 
 func parseDay(s string) time.Time {
@@ -300,29 +316,6 @@ func (s *Store) visitTotals(ctx context.Context, siteID string, from, to time.Ti
 		siteID, from.Format("2006-01-02"), to.Add(-time.Second).Format("2006-01-02")).Scan(&t.Visits, &t.Bounces, &t.Duration)
 }
 
-// Compare fills the previous window's series and breakdowns for overlay
-// mode (?compare=prev).
-func (s *Store) Compare(ctx context.Context, siteID string, sum *Summary, now time.Time, top int) error {
-	from, _ := time.Parse(time.RFC3339, sum.From)
-	to, _ := time.Parse(time.RFC3339, sum.To)
-	span := to.Sub(from)
-	pfrom, pto := from.Add(-span), from
-	series, err := s.series(ctx, siteID, pfrom, pto, sum.Bucket)
-	if err != nil {
-		return err
-	}
-	sum.PreviousSeries = series
-	sum.PreviousBreakdowns = map[string][]Row{}
-	for _, dim := range Dims {
-		rows, err := s.breakdown(ctx, siteID, dim, pfrom, pto, top, 0)
-		if err != nil {
-			return err
-		}
-		sum.PreviousBreakdowns[dim] = rows
-	}
-	return nil
-}
-
 // markers finds, per bucket, the referrer that brought the most visitors,
 // keeping only those worth pointing at: at least two visitors, or the whole
 // bucket when it is small. Reads raw events, so it only covers the retained
@@ -330,8 +323,12 @@ func (s *Store) Compare(ctx context.Context, siteID string, sum *Summary, now ti
 func (s *Store) markers(ctx context.Context, siteID string, from, to time.Time, bucket string) ([]Marker, error) {
 	keyLen := 13
 	layout := "2006-01-02T15"
-	if bucket == "day" {
-		keyLen, layout = 10, "2006-01-02"
+	stepD := time.Hour
+	switch bucket {
+	case "day":
+		keyLen, layout, stepD = 10, "2006-01-02", 24*time.Hour
+	case "minute":
+		keyLen, layout, stepD = 16, "2006-01-02T15:04", time.Minute
 	}
 	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT substr(ts, 1, %d), ref_host, COUNT(DISTINCT visitor) AS v FROM events
 		WHERE site_id = ? AND ts >= ? AND ts < ? AND kind = 'pageview' AND ref_host != ''
@@ -363,10 +360,6 @@ func (s *Store) markers(ctx context.Context, siteID string, from, to time.Time, 
 	}
 	// Rows arrived strongest first. Drop a marker when a stronger one for the
 	// same referrer sits in the neighbouring bucket, so icons never touch.
-	stepD := time.Hour
-	if bucket == "day" {
-		stepD = 24 * time.Hour
-	}
 	out := []Marker{}
 	for _, m := range all {
 		mt, _ := time.Parse(time.RFC3339, m.T)
@@ -396,7 +389,14 @@ func (s *Store) series(ctx context.Context, siteID string, from, to time.Time, b
 		rows *sql.Rows
 		err  error
 	)
-	if bucket == "hour" {
+	if bucket == "minute" {
+		// There is no minute rollup: short windows read the retained raw
+		// events directly, counting pageviews like the hourly rollup does.
+		rows, err = s.db.QueryContext(ctx, `SELECT substr(ts, 1, 16),
+			SUM(CASE WHEN kind = 'pageview' THEN 1 ELSE 0 END), COUNT(DISTINCT visitor)
+			FROM events WHERE site_id = ? AND ts >= ? AND ts < ? GROUP BY substr(ts, 1, 16)`,
+			siteID, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"))
+	} else if bucket == "hour" {
 		rows, err = s.db.QueryContext(ctx, `SELECT hour, pageviews, visitors FROM hourly_stats WHERE site_id = ? AND hour >= ? AND hour < ?`,
 			siteID, from.Format("2006-01-02T15"), to.Format("2006-01-02T15"))
 	} else {
@@ -423,6 +423,8 @@ func (s *Store) series(ctx context.Context, siteID string, from, to time.Time, b
 	step, layout := 24*time.Hour, "2006-01-02"
 	if bucket == "hour" {
 		step, layout = time.Hour, "2006-01-02T15"
+	} else if bucket == "minute" {
+		step, layout = time.Minute, "2006-01-02T15:04"
 	}
 	for t := from; t.Before(to); t = t.Add(step) {
 		p := got[t.Format(layout)]

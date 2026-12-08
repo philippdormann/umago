@@ -116,8 +116,8 @@ The index opens with an **All sites** rollup of visitors and page views over the
 
 Per site:
 
-- **Visitors, visits, page views, views per visitor, bounce rate and average visit duration** with the change versus the previous equal window, over 24h, 48h, 7d, 30d, 90d, 180d or a custom range. **Compare** overlays the previous window on the chart.
-- **Chart**: hourly for short ranges, daily for long ones, with the dark tooltip on hover.
+- **Visitors, visits, page views, views per visitor, bounce rate and average visit duration** with the change versus the previous equal window, over 90m, 24h, 48h, 7d, 30d, 90d, 180d or a custom range. **Compare** cycles through the previous equal window (the default), the same weekdays a whole number of weeks back, the same window last year and an explicit custom window; the chosen one is drawn as a dashed overlay on the chart. Comparisons are unavailable while a click filter is active.
+- **Chart**: minute buckets for 90m (read from retained raw events), hourly for 24h/48h/7d, daily for long ranges, with the dark tooltip on hover. Drag across the chart to zoom into a stretch of buckets; double-click or **Reset zoom** to go back. Hover a bucket and use **+ Note here** to pin a note to that moment, or open **Notes** to list, edit and delete them. Notes carry optional text and a marker colour, appear as pins with tooltips on the chart, and are read-only through the MCP endpoint.
 - **Activity heatmap**: an expandable weekday × hour card under the chart, built from the hourly rollups (UTC). Hover or focus a cell for its visitor and page-view counts; the busiest slot is called out. Also available read-only as `GET /api/v1/sites/:id/activity` and the `activity` MCP tool.
 - **People in the last 30 minutes** with a per-minute strip. The Pages card shows who is online right now: `Pages · N online` in its title and per-page live visitors and views, refreshed every five seconds.
 - **Tabbed cards**: Pages with Entry and Exit; Sources as Referrer, Channel (Direct, Organic Search, Paid Ads, Social, Email, LLM, Referral), Source (`utm_source`, falling back to `?ref=` and `?source=`), Medium, Campaign, Content or Term; Paid ads as `gclid`, `fbclid`, `msclkid`, `ttclid`, `li_fat_id` or `twclid` click ids; Locations as Countries or Regions; Devices as Browsers, OS, Devices or Languages; titles and hosts; logged-in users; Events with per-event property breakdowns. The expand icon beside a title opens the full list with a filter box. Bars grow in when a tab changes.
@@ -140,7 +140,7 @@ Per site:
 
 **Referrers and campaigns.** Host only, same-site traffic counts as direct, and common hosts are aliased (`t.co` → `x.com`, `www.google.com` → `google.com`, and so on). The full `utm_source/medium/campaign/content/term` set is stored, plus paid ad click ids (`gclid`, `fbclid`, `msclkid`, `ttclid`, `li_fat_id`, `twclid`), and every hit is bucketed into a channel: Direct, Organic Search, Paid Ads, Social, Email, LLM or Referral. Any click id, or a paid-looking medium (`cpc`, `ppc`, `paid`, `retargeting` and friends), forces Paid Ads.
 
-**Rollups.** `hourly_stats` holds page views and distinct visitors per hour. `daily_stats` holds, per day, a total plus every dimension (page, entry, exit, channel, referrer, country, region, language, device, browser, OS, title, host, event, all five UTM tags, all six ad click ids, logged-in user), capped at 500 keys per dimension per day with the rest folded into "Other". `visit_stats` holds per-day visits, bounces and visit seconds. Raw events are pruned after the retention period; two days is the floor because today and yesterday are rebuilt from them. Event properties, sessions, funnels, journeys and vitals read raw events directly, so they reach back exactly as far as retention.
+**Rollups.** `hourly_stats` holds page views and distinct visitors per hour. `daily_stats` holds, per day, a total plus every dimension (page, entry, exit, channel, referrer, country, region, language, device, browser, OS, title, host, event, all five UTM tags, all six ad click ids, logged-in user), capped at 500 keys per dimension per day with the rest folded into "Other". `visit_stats` holds per-day visits, bounces and visit seconds. Raw events are pruned after the retention period; two days is the floor because today and yesterday are rebuilt from them. Event properties, sessions, funnels, journeys, vitals and the 90m chart's minute buckets read raw events directly, so they reach back exactly as far as retention. Chart annotations are small per-site rows (time, text, colour), independent of the rollups; deleting a site removes them with its other data.
 
 **Event properties.** Custom properties are minimised before storage: the raw `x` payload is capped at 8 KiB by default (`UMAGO_PROPS_MAX_BYTES`), flattened to at most 20 keys of 100 characters with 500-character values, and can be narrowed to a dotted-key allowlist (`UMAGO_PROPS_ALLOWED_KEYS`). Send only the properties you actually query; oversized payloads and keys outside the allowlist are discarded rather than stored.
 
@@ -194,10 +194,11 @@ Umago speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `/
 | `journey` | Top page sequences with visits and share, top pages per step, top step-to-step flows |
 | `sessions` | Recent visits with duration, pages, events and entry/exit |
 | `vitals` | Web Vitals percentiles and slowest paths, when the site reports them |
+| `annotations` | Notes pinned to moments on a site's chart: timestamp, optional text and marker colour |
 | `search_terms` | Google search queries from Search Console with clicks, impressions and position, for connected sites |
 | `revenue` | Polar revenue: totals, series, revenue per visitor, attributed versus unattributed orders, and revenue by first-touch referrer, source, campaign, landing page, country and product |
 
-Ranges are `24h`, `48h`, `7d`, `30d`, `90d`, `180d`; words like `week` and `month` are accepted. Custom date windows work through the dashboard and API (`range=custom&from=…&to=…`). Sites resolve by id, name, domain or a fuzzy match. `filters` is a map of dimension to key, such as `{"ref": "google.com", "country": "GB"}`; filtered answers come from raw events and say so when the range was cut to the retention window. The server instructions explain how revenue attribution is collected and why the unattributed bucket exists, so the agent does not mistake pre-attribution orders for direct sales.
+Ranges are `90m` (minute buckets), `24h`, `48h`, `7d`, `30d`, `90d`, `180d`; words like `week` and `month` are accepted. Custom date windows work through the dashboard and API (`range=custom&from=…&to=…`, dates or RFC 3339 timestamps), as do custom comparison windows (`compare=custom&compare_from=…&compare_to=…`). The `annotations` tool accepts the same ranges, or explicit `from`/`to` dates. Sites resolve by id, name, domain or a fuzzy match. `filters` is a map of dimension to key, such as `{"ref": "google.com", "country": "GB"}`; filtered answers come from raw events and say so when the range was cut to the retention window. The server instructions explain how revenue attribution is collected and why the unattributed bucket exists, so the agent does not mistake pre-attribution orders for direct sales.
 
 Mint a token in **Settings → MCP** (or set `UMAGO_MCP_TOKEN`, at least 16 characters) and use it as a bearer token. The admin login works there too. Turning the endpoint off in Settings returns `404 mcp_disabled` to everyone. Access is rate limited per client IP (300 requests a minute, and 10 failed logins a minute) and every request is logged with the credential kind that was used (`env_token`, `mcp_token` or `admin`), so the MCP endpoint shows up in your server logs like any other audited access.
 
@@ -233,7 +234,9 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | GET/PATCH/DELETE | `/api/v1/sites/:id` | admin | Manage `{name?, domain?, home_country?, owner_team_id?}` |
 | POST | `/api/v1/sites/reorder` | admin | `{ids}` in display order |
 | POST | `/api/v1/sites/:id/reset` | admin | Delete the site's events and rollups, keep the site |
-| GET | `/api/v1/sites/:id/stats?range=` | admin | Totals, previous window, series and top-10 breakdowns. `range=custom&from=&to=` for windows, `compare=prev` for the overlay |
+| GET | `/api/v1/sites/:id/stats?range=` | admin | Totals, previous window, series and top-10 breakdowns. `range=custom&from=&to=` for windows (dates or RFC 3339 timestamps, `90m` for minute buckets). `compare=prev` (default), `week`, `year` or `custom&compare_from=&compare_to=` overlays another window |
+| GET/POST | `/api/v1/sites/:id/annotations?range=` | admin | List chart notes in a window (no range = all) / create `{ts, text?, color?}` |
+| PUT/DELETE | `/api/v1/sites/:id/annotations/:aid` | admin | Edit a note (only supplied fields change) / delete it |
 | GET | `/api/v1/sites/:id/breakdown?dim=&range=&limit=` | admin | Full list for one dimension, up to 500 rows |
 | GET | `/api/v1/sites/:id/event-data?event=&key=` | admin | Custom event property keys, then top values |
 | GET | `/api/v1/sites/:id/vitals?range=` | admin | Web Vitals percentiles and slowest paths |
@@ -410,7 +413,7 @@ cd server && go test ./...                                            # Go tests
 cd server/web && bun run check && bun run test                        # web checks + tests
 ```
 
-Requires Go 1.27 and Bun 1.4. Both database drivers are pure Go, so `CGO_ENABLED=0` builds work everywhere. The Go tests cover ingest through rollup to stats with a fixed clock, day-scoped hashing, the user-agent table, timezone mapping, the SSRF guard, favicon parsing, the MCP tools over a real client, tokens and settings.
+Requires Go 1.27 and Bun 1.4. Both database drivers are pure Go, so `CGO_ENABLED=0` builds work everywhere. The Go tests cover ingest through rollup to stats with a fixed clock, day-scoped hashing, the user-agent table, timezone mapping, the SSRF guard, favicon parsing, annotation CRUD, comparison range math and minute buckets with a fixed clock, the MCP tools over a real client, tokens and settings.
 
 ## Contributing
 

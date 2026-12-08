@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/philippdormann/umago/server/internal/annotations"
 	"github.com/philippdormann/umago/server/internal/stats"
 	"github.com/philippdormann/umago/server/internal/users"
 )
@@ -390,8 +391,15 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 	if !stats.ValidRange(rng) {
 		rng = stats.DefaultRange
 	}
+	notes := []annotations.Annotation{}
+	if s.Annotations != nil {
+		from, to, _ := stats.Window(rng, s.Now())
+		if a, err := s.Annotations.List(r.Context(), st.ID, from, to); err == nil {
+			notes = a
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"site": map[string]any{"name": st.Name, "domain": st.Domain},
-		"live": live, "stats": sum,
+		"live": live, "stats": sum, "annotations": notes,
 	})
 }

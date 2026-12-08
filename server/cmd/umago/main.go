@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/annotations"
 	"github.com/philippdormann/umago/server/internal/api"
 	"github.com/philippdormann/umago/server/internal/auth"
 	"github.com/philippdormann/umago/server/internal/config"
@@ -135,7 +136,7 @@ func run() error {
 		DB: db, Log: log, Sites: siteStore, Settings: st, Writer: writer, Stats: stats.New(db), Mail: mailStore,
 		Favicons: fetcher, Admin: admin, Web: web.Handler(), TrustProxy: cfg.TrustProxy, MCPToken: cfg.MCPToken,
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db),
-		GeoIP: geoip.New(db, log),
+		GeoIP: geoip.New(db, log), Annotations: annotations.New(db),
 		Users: accounts, Keys: users.NewKeyStore(db), RetentionDays: cfg.RetentionDays, RetentionFromEnv: cfg.RetentionDaysSet, StartedAt: time.Now(), DatabasePath: cfg.DatabasePath, Google: google, Polar: polarSvc,
 		ScriptNames:  cfg.ScriptNames,
 		PropsOptions: events.PropsOptions{MaxBytes: cfg.PropsMaxBytes, AllowedKeys: cfg.PropsAllowedKeys},
@@ -146,9 +147,6 @@ func run() error {
 	srv.GeoIP.EnvKey = cfg.MaxMindKey
 	srv.GeoIP.EnsureLoaded(context.Background())
 
-	// UA and GeoIP enrichment runs in the writer's flush loop, not on the
-	// request path.
-	writer.Enrich = srv.EnrichBatch
 	writer.Start(ctx)
 
 	go maintenance(ctx, log, db, siteStore, st, fetcher, cfg, mailStore)

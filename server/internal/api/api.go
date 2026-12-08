@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/annotations"
 	"github.com/philippdormann/umago/server/internal/auth"
 	"github.com/philippdormann/umago/server/internal/enrich"
 	"github.com/philippdormann/umago/server/internal/events"
@@ -71,6 +72,8 @@ type Server struct {
 	Links    *links.Store
 	Funnels  *funnels.Store
 	Journeys *journeys.Store
+	// Annotations holds chart notes pinned to an instant.
+	Annotations *annotations.Store
 	// GeoIP resolves IP location when its mode is country or city; nil or
 	// off means time-zone mapping only.
 	GeoIP *geoip.Store
@@ -187,6 +190,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/sites/{id}", s.adminAuth(s.deleteSite))
 	mux.Handle("GET /api/v1/sites/{id}/stats", s.adminAuth(s.siteStats))
 	mux.Handle("GET /api/v1/sites/{id}/activity", s.adminAuth(s.siteActivity))
+	mux.Handle("GET /api/v1/sites/{id}/annotations", s.adminAuth(s.listAnnotations))
+	mux.Handle("POST /api/v1/sites/{id}/annotations", s.adminAuth(s.createAnnotation))
+	mux.Handle("PUT /api/v1/sites/{id}/annotations/{aid}", s.adminAuth(s.updateAnnotation))
+	mux.Handle("DELETE /api/v1/sites/{id}/annotations/{aid}", s.adminAuth(s.deleteAnnotation))
 	mux.Handle("GET /api/v1/sites/{id}/breakdown", s.adminAuth(s.siteBreakdown))
 	mux.Handle("GET /api/v1/sites/{id}/live", s.adminAuth(s.siteLive))
 	mux.Handle("POST /api/v1/sites/{id}/refresh-favicon", s.adminAuth(s.refreshFavicon))
@@ -254,7 +261,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/openapi.json", s.openapi)
 
 	// MCP (read-only) for AI agents: Streamable HTTP at /mcp.
-	mux.Handle("/mcp", s.mcpAuth(mcp.Handler(mcp.NewServer(mcp.Stores{RetentionDays: s.retentionDaysCtx, Sites: s.Sites, Stats: s.Stats, Search: s.searchStore(), Revenue: s.polarStore(), Funnels: s.Funnels, Journeys: s.Journeys, Now: s.Now}, Version), s.Log)))
+	mux.Handle("/mcp", s.mcpAuth(mcp.Handler(mcp.NewServer(mcp.Stores{RetentionDays: s.retentionDaysCtx, Sites: s.Sites, Stats: s.Stats, Search: s.searchStore(), Revenue: s.polarStore(), Funnels: s.Funnels, Journeys: s.Journeys, Annotations: s.Annotations, Now: s.Now}, Version), s.Log)))
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
@@ -1129,7 +1136,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, users.ErrNotFound):
+	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, annotations.ErrNotFound), errors.Is(err, users.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, polar.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())
@@ -1139,7 +1146,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "reconnect", err.Error())
 	case strings.HasPrefix(err.Error(), "google returned"):
 		writeError(w, http.StatusBadGateway, "google", err.Error())
-	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, users.ErrInvalid), errors.Is(err, mail.ErrInvalid):
+	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, annotations.ErrInvalid), errors.Is(err, users.ErrInvalid), errors.Is(err, mail.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	default:
 		s.Log.Error("http.error", "error", err.Error())

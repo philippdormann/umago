@@ -1,6 +1,6 @@
 <script lang="ts">
   // Per-site dashboard: metrics, chart, breakdowns, world map, settings.
-  import { api, DEFAULT_RANGE, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
+  import { api, DEFAULT_RANGE, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
   import { setAccentOverride } from '../lib/accent'
   import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
   import { pageIn, panel } from '../lib/motion'
@@ -11,6 +11,7 @@
   import BarList, { type BarRow } from '../lib/ui/BarList.svelte'
   import AreaChart from '../lib/ui/AreaChart.svelte'
   import ActivityHeatmap from '../lib/ui/ActivityHeatmap.svelte'
+  import AnnotationModal from '../lib/ui/AnnotationModal.svelte'
   import Input from '../lib/ui/Input.svelte'
   import Button from '../lib/ui/Button.svelte'
   import Modal from '../lib/ui/Modal.svelte'
@@ -22,6 +23,9 @@
   let { id }: { id: string } = $props()
   let site = $state<Site | null>(null)
   let stats = $state<Summary | null>(null)
+  let annotations = $state<Annotation[]>([])
+  let noteModal = $state<{ ts: string } | null>(null)
+  let hoveredAt = $state('')
   let live = $state(0)
   // Weekly activity heatmap: always the last 7 whole UTC days, independent of
   // the chart range and rollup-only, so it ignores click-to-filter.
@@ -33,8 +37,22 @@
   let range = $state<Range | ''>('')
   let customFrom = $state('')
   let customTo = $state('')
-  let compare = $state(false)
+  // Off until asked; prev keeps the original overlay, week aligns weekdays,
+  // year compares with last year, custom takes an explicit window.
+  let compare = $state<CompareMode | ''>('')
+  let compareFrom = $state('')
+  let compareTo = $state('')
   const rangeOpts = $derived(range === 'custom' && customFrom && customTo ? { from: customFrom, to: customTo } : {})
+  const effectiveCompare = $derived<CompareMode | ''>(
+    compare === 'custom' && (!compareFrom || !compareTo || compareTo < compareFrom) ? '' : compare,
+  )
+  const compareLabel: Record<CompareMode, string> = { prev: 'Previous window', week: 'Same weekdays', year: 'Last year', custom: 'Custom window' }
+  const compareModes: CompareMode[] = ['prev', 'week', 'year', 'custom']
+  function cycleCompare() {
+    if (hasFilters) return
+    const i = compare ? compareModes.indexOf(compare) : -1
+    compare = i === compareModes.length - 1 ? '' : compareModes[i + 1]
+  }
   let error = $state('')
   // Click-to-filter: dimension to key, mirrored into the URL so back and
   // share work. Filtered views come from raw events, so the server may
@@ -542,12 +560,17 @@
   // The window already asked for, so resolving the opening range below does
   // not fire the same query a second time.
   let requested = ''
-  const windowKey = () => JSON.stringify([range, customFrom, customTo, compare, filters])
+  const windowKey = () => JSON.stringify([range, customFrom, customTo, effectiveCompare, compareFrom, compareTo, filters])
 
   async function load() {
     if (range === 'custom' && (!customFrom || !customTo)) return
     try {
-      const r = await api.stats(id, range, filters, { compare, ...rangeOpts })
+      const r = await api.stats(id, range, filters, {
+        compare: effectiveCompare || undefined,
+        compareFrom,
+        compareTo,
+        ...rangeOpts,
+      })
       site = r.site
       stats = r.stats
       live = r.live
@@ -567,6 +590,16 @@
     if (key === requested) return
     requested = key
     load()
+  })
+  // Notes are fetched separately: editing one should not invalidate the
+  // cached stats summary, and the chart only needs the current window.
+  $effect(() => {
+    if (!site) return
+    if (range === 'custom' && (!customFrom || !customTo)) return
+    api
+      .annotations(id, range || DEFAULT_RANGE, rangeOpts)
+      .then((r) => (annotations = r.annotations))
+      .catch(() => (annotations = []))
   })
   // A site's own colour takes over the whole UI while its dashboard is open,
   // and hands back to the account-wide accent on the way out.
@@ -782,9 +815,9 @@
     <span class="domain">{site.domain}</span>
     {#if live > 0}<span class="live"><span class="dot"></span>{live} online</span>{/if}
     <span class="spacer"></span>
-    <div class="ranges"><Segment options={RANGES.map((r) => ({ value: r, label: r }))} value={range === 'custom' ? ((site.default_range || DEFAULT_RANGE) as Exclude<Range, 'custom'>) : range || DEFAULT_RANGE} gap={14} label="Date range" onchange={(r) => { range = r; compare = false }} /></div>
+    <div class="ranges"><Segment options={RANGES.map((r) => ({ value: r, label: r }))} value={range === 'custom' ? ((site.default_range || DEFAULT_RANGE) as Exclude<Range, 'custom'>) : range || DEFAULT_RANGE} gap={14} label="Date range" onchange={(r) => { range = r; compare = '' }} /></div>
     <button type="button" class="plain" class:on={range === 'custom'} onclick={() => { range = 'custom' }}>Custom</button>
-    <button type="button" class="plain" class:on={compare} disabled={hasFilters} title={hasFilters ? 'Compare is unavailable while filters are active. Clear filters to overlay the previous window' : 'Overlay the previous window'} onclick={() => (compare = !compare)}>Compare</button>
+    <button type="button" class="plain" class:on={!!compare} disabled={hasFilters} title={hasFilters ? 'Compare is unavailable while filters are active. Clear filters to overlay another window' : `Overlay a comparison window: ${compare ? compareLabel[compare] : 'previous window by default'}. Click again for the next mode`} onclick={cycleCompare}>{compare ? `Compare · ${compareLabel[compare]}` : 'Compare'}</button>
     {#if canWrite}<button type="button" class="plain" class:on={settingsOpen} aria-expanded={settingsOpen} aria-controls="site-settings" onclick={() => (settingsOpen = !settingsOpen)}>Settings</button>{/if}
   </div>
   {#if range === 'custom'}
@@ -792,6 +825,13 @@
       <label>From <input id="range-from" type="date" value={customFrom} max={customTo || undefined} aria-invalid={!!(customFrom && customTo && customTo < customFrom)} aria-describedby={customFrom && customTo && customTo < customFrom ? 'range-error' : undefined} oninput={(e) => (customFrom = e.currentTarget.value)} /></label>
       <label>To <input id="range-to" type="date" value={customTo} min={customFrom || undefined} aria-invalid={!!(customFrom && customTo && customTo < customFrom)} aria-describedby={customFrom && customTo && customTo < customFrom ? 'range-error' : undefined} oninput={(e) => (customTo = e.currentTarget.value)} /></label>
       {#if customFrom && customTo && customTo < customFrom}<span id="range-error" class="bad" role="alert">Ends before it starts</span>{/if}
+    </div>
+  {/if}
+  {#if compare === 'custom'}
+    <div class="custom-range">
+      <label>Compare from <input type="date" value={compareFrom} max={compareTo || undefined} oninput={(e) => (compareFrom = e.currentTarget.value)} /></label>
+      <label>Compare to <input type="date" value={compareTo} min={compareFrom || undefined} oninput={(e) => (compareTo = e.currentTarget.value)} /></label>
+      {#if compareFrom && compareTo && compareTo < compareFrom}<span class="bad" role="alert">Comparison ends before it starts</span>{/if}
     </div>
   {/if}
 
@@ -1105,7 +1145,25 @@
     <div in:pageIn class="stack">
       <div class="chart-wrap">
         {#if stats.truncated}<span class="trunc-badge" title="Filtered views come from raw events, which are kept {stats.retention_days ?? ''} days">Cut to retention{stats.retention_days ? `, ${stats.retention_days} days` : ''}</span>{/if}
-        <AreaChart series={stats.series} markers={stats.markers} bucket={stats.bucket} {range} revenue={hasFilters ? [] : revenueSeries} currency={revenue?.currency ?? ''} previous={compare && !hasFilters ? (stats.prev_series ?? []) : []} />
+        <div class="chart-head">
+          <span class="chart-compare">{compare ? `Overlay · ${compareLabel[compare]}` : 'Drag across the chart to zoom'}</span>
+          <span class="spacer"></span>
+          {#if canWrite}
+            <button type="button" class="plain" onclick={() => (noteModal = { ts: hoveredAt || stats?.to || new Date().toISOString() })}>Notes ({annotations.length})</button>
+          {/if}
+        </div>
+        <AreaChart
+          series={stats.series}
+          markers={stats.markers}
+          {annotations}
+          bucket={stats.bucket}
+          {range}
+          revenue={hasFilters ? [] : revenueSeries}
+          currency={revenue?.currency ?? ''}
+          previous={effectiveCompare && !hasFilters ? (stats.prev_series ?? []) : []}
+          onannotate={canWrite ? (ts) => (noteModal = { ts }) : undefined}
+          onhover={(t) => (hoveredAt = t ?? '')}
+        />
       </div>
 
       {#if activity && !hasFilters}
@@ -1403,6 +1461,20 @@
   </Modal>
 {/if}
 
+{#if noteModal}
+  <AnnotationModal
+    siteId={id}
+    {annotations}
+    initialTs={noteModal.ts}
+    onclose={() => (noteModal = null)}
+    onchanged={async () => {
+      try {
+        annotations = (await api.annotations(id, range || DEFAULT_RANGE, rangeOpts)).annotations
+      } catch {}
+    }}
+  />
+{/if}
+
 <style>
   .modal-search { position: sticky; top: 0; background: var(--up-bg); padding: 4px 0 12px; z-index: 1; }
   .title { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
@@ -1527,6 +1599,8 @@
   .activity-head { display: flex; align-items: center; gap: 12px; }
   .activity-head .plain { margin-left: auto; }
   .activity-summary { font: var(--up-type-meta); color: var(--up-text-secondary); margin: 0; }
+  .chart-head { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; }
+  .chart-compare { font: var(--up-type-caption); color: var(--up-text-muted); }
   .trunc-badge { position: absolute; top: 8px; right: 12px; z-index: 1; font: var(--up-type-small); color: var(--up-text-muted); background: var(--up-bg-hover); border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-pill); padding: 2px 10px; }
   .table-scroll { overflow-x: auto; }
   .table-scroll .table { min-width: 640px; }

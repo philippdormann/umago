@@ -128,6 +128,55 @@ func TestCustomRangeCompareReset(t *testing.T) {
 	}
 }
 
+func TestCompareModes(t *testing.T) {
+	s := newServer(t, "", "")
+	base := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return base }
+	h := s.Handler()
+	rr := do(t, h, "POST", "/api/v1/sites", map[string]any{"name": "C", "domain": "example.com"}, nil)
+	if rr.Code != 201 {
+		t.Fatalf("create: %d", rr.Code)
+	}
+	var site siteView
+	_ = json.Unmarshal(rr.Body.Bytes(), &site)
+
+	for _, tc := range []struct {
+		query string
+		kind  string
+	}{
+		{"?range=7d&compare=prev", "prev"},
+		{"?range=7d&compare=week", "week"},
+		{"?range=7d&compare=year", "year"},
+		{"?range=7d&compare=custom&compare_from=2026-08-20&compare_to=2026-08-27", "custom"},
+	} {
+		rr = do(t, h, "GET", "/api/v1/sites/"+site.ID+"/stats"+tc.query, nil, nil)
+		if rr.Code != 200 {
+			t.Fatalf("%s: %d %s", tc.query, rr.Code, rr.Body)
+		}
+		var out struct {
+			Stats struct {
+				CompareKind    string `json:"compare_kind"`
+				CompareFrom    string `json:"compare_from"`
+				PreviousSeries []struct {
+					T string `json:"t"`
+				} `json:"prev_series"`
+			} `json:"stats"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		if out.Stats.CompareKind != tc.kind || out.Stats.CompareFrom == "" || len(out.Stats.PreviousSeries) != 7*24 {
+			t.Fatalf("%s: %+v", tc.query, out.Stats)
+		}
+	}
+	rr = do(t, h, "GET", "/api/v1/sites/"+site.ID+"/stats?range=7d&compare=nope", nil, nil)
+	if rr.Code != 400 {
+		t.Fatalf("bad compare: %d", rr.Code)
+	}
+	rr = do(t, h, "GET", "/api/v1/sites/"+site.ID+"/stats?range=90m", nil, nil)
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"bucket":"minute"`) {
+		t.Fatalf("90m: %d %s", rr.Code, rr.Body)
+	}
+}
+
 func TestLivePages(t *testing.T) {
 	s := newServer(t, "", "")
 	base := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)

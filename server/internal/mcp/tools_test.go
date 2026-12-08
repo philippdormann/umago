@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/annotations"
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/events"
 	"github.com/philippdormann/umago/server/internal/funnels"
@@ -64,6 +65,39 @@ func TestNewTools(t *testing.T) {
 	}
 	if _, out, err := tl.activity(ctx, nil, ActivityIn{Site: site.ID}); err != nil || len(out.Activity.Cells) != 7*24 || out.Activity.TotalVisitors != 1 || out.Activity.PeakVisitors != 1 {
 		t.Fatalf("activity: %+v %v", out, err)
+	}
+}
+
+func TestAnnotationsTool(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	base := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
+	now := func() time.Time { return base }
+	site, err := sites.New(db).Create(ctx, sites.Input{Domain: strp("notes.example")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := annotations.New(db)
+	if _, err := store.Create(ctx, site.ID, annotations.CreateInput{
+		Ts: base.Add(-time.Hour).Format(time.RFC3339), Text: "Campaign went live", Color: "#f00",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tl := &tools{st: Stores{Sites: sites.New(db), Stats: stats.New(db), Annotations: store, Now: now}}
+	_, out, err := tl.annotations(ctx, nil, AnnotationsIn{Site: site.ID, Range: "24h"})
+	if err != nil || len(out.Annotations) != 1 || out.Annotations[0].Text != "Campaign went live" {
+		t.Fatalf("annotations: %+v %v", out, err)
+	}
+	_, out, err = tl.annotations(ctx, nil, AnnotationsIn{Site: site.ID, From: "2026-09-01", To: "2026-09-02"})
+	if err != nil || len(out.Annotations) != 0 {
+		t.Fatalf("annotations outside window: %+v %v", out, err)
+	}
+	if _, _, err := tl.annotations(ctx, nil, AnnotationsIn{Site: site.ID, From: "nope", To: "2026-09-02"}); err == nil {
+		t.Fatal("bad custom window should error")
 	}
 }
 

@@ -346,7 +346,7 @@ func (s *Store) Reorder(ctx context.Context, idList []string) error {
 var siteTables = []string{
 	"event_data", "events", "visits", "hourly_stats", "daily_stats", "visit_stats",
 	"google_connections", "search_terms", "polar_connections", "polar_orders",
-	"links", "funnels", "shares", "mail_reports", "mail_report_sent",
+	"links", "funnels", "shares", "mail_reports", "mail_report_sent", "annotations",
 }
 
 // Delete removes a site and all of its data.

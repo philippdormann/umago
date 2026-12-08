@@ -26,7 +26,7 @@ func windowFor(r *http.Request, st sites.Site, now time.Time) (rng, bucket strin
 }
 
 func rangeError(w http.ResponseWriter) {
-	writeError(w, http.StatusBadRequest, "invalid", "range must be one of "+strings.Join(stats.Ranges, ", ")+", custom (with from/to YYYY-MM-DD)")
+	writeError(w, http.StatusBadRequest, "invalid", "range must be one of "+strings.Join(stats.Ranges, ", ")+", custom (with from/to YYYY-MM-DD or RFC 3339)")
 }
 
 func (s *Server) siteStats(w http.ResponseWriter, r *http.Request) {
@@ -54,8 +54,26 @@ func (s *Server) siteStats(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	if r.URL.Query().Get("compare") == "prev" && len(sum.Filters) == 0 {
-		if err := s.Stats.Compare(r.Context(), st.ID, &sum, now, 10); err != nil {
+	if cmp := strings.TrimSpace(r.URL.Query().Get("compare")); cmp != "" && len(sum.Filters) == 0 {
+		sumFrom, err := time.Parse(time.RFC3339, sum.From)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		sumTo, err := time.Parse(time.RFC3339, sum.To)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		q := r.URL.Query()
+		window, ok := stats.CompareWindow(cmp, sumFrom, sumTo, map[string]string{
+			"compare_from": q.Get("compare_from"), "compare_to": q.Get("compare_to"),
+		})
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid", "compare must be one of "+strings.Join(stats.CompareKinds, ", ")+"; custom needs compare_from and compare_to")
+			return
+		}
+		if err := s.Stats.CompareOverlay(r.Context(), st.ID, &sum, window, 10); err != nil {
 			s.fail(w, err)
 			return
 		}

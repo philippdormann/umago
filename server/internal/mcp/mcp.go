@@ -17,6 +17,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/philippdormann/umago/server/internal/annotations"
 	"github.com/philippdormann/umago/server/internal/funnels"
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/polar"
@@ -35,6 +36,7 @@ type Stores struct {
 	Revenue       *polar.Store
 	Funnels       *funnels.Store
 	Journeys      *journeys.Store
+	Annotations   *annotations.Store
 	Now           func() time.Time
 }
 
@@ -45,13 +47,14 @@ func NewServer(st Stores, version string) *sdk.Server {
 	}
 	s := sdk.NewServer(&sdk.Implementation{Name: "umago", Title: "Umago", Version: version}, &sdk.ServerOptions{
 		Instructions: "Umago is a self-hosted, cookieless web analytics service tracking the owner's websites. These tools are read-only. " +
-			"Ranges are 24h, 48h, 7d, 30d, 90d or 180d and always end now. Visitors are daily uniques (multi-day totals sum daily uniques); pageviews are raw counts. " +
+			"Ranges are 90m, 24h, 48h, 7d, 30d, 90d or 180d and always end now; 90m uses minute buckets. Visitors are daily uniques (multi-day totals sum daily uniques); pageviews are raw counts. " +
 			"Every stats result includes a comparison with the equal window before it (delta_pct), a trend (second half of the window vs the first), and spikes (buckets far above the window's mean). " +
 			"Start with overview for all sites at once, then site_stats for detail, breakdown for full lists of pages, referrers, countries, devices, browsers, operating systems or events, and journey for the paths visits take through a site. " +
 			"activity returns a weekday-by-hour heatmap from the hourly rollups (UTC), with the busiest cell named in peak_weekday and peak_hour. " + "Sites can be referred to by id, name or domain. " +
 			"site_stats and breakdown accept filters, a map of dimension to key, which narrows everything to the visitors who matched every entry (a visitor who arrived from google.com and then browsed three pages contributes all three under ref=google.com; an empty ref means direct). Filtered views are computed from raw events, which are kept only for the retention period, so the answer may carry truncated=true with retention_days and previous_unavailable=true; say so rather than presenting a cut-short window as the full range. " +
 			"search_terms lists the Google search queries that brought clicks and impressions, from Search Console; it is only populated for sites the owner has connected, and Google's data trails by two to three days. " +
 			"revenue gives Polar sales for a site: totals, the previous window, a series, revenue per visitor, and revenue attributed to first-touch referrer, source, campaign, landing page, country and product. Revenue is net of discounts and tax, less refunds, in minor units (cents, pence) of the given currency; refunds reduce the day the order was placed. " +
+			"annotations lists the notes a site's owner pinned to moments on the traffic chart, with their time, text and colour; use it to explain a spike or dip. " +
 			"Attribution works like this: the site's snippet records each visitor's first referrer and landing URL in their own browser, the site passes them into the Polar checkout metadata, and Umago normalises them with the same rules as page views, so 'revenue by source' lines up with 'sources'. Orders placed before the site started passing attribution, and orders whose buyer arrived direct, both appear under the empty key; attributed_orders and unattributed_orders say how many of each there are, so do not read an empty-key total as 'direct traffic converts best' when most orders predate attribution.",
 	})
 	t := &tools{st: st}
@@ -79,6 +82,8 @@ func NewServer(st Stores, version string) *sdk.Server {
 		Description: "Web Vitals percentiles (LCP, INP, CLS, FCP, TTFB) for one site plus the slowest paths by LCP p75. Empty unless the site's snippet runs with data-performance."}, t.vitals)
 	sdk.AddTool(s, &sdk.Tool{Name: "activity", Title: "Activity heatmap", Annotations: ro,
 		Description: "A weekday x hour heatmap for one site over a range (default 7d): visitors and page views per UTC hour from the hourly rollups, with the busiest cell in peak_weekday and peak_hour. Cells are ordered weekday-major, index = weekday * 24 + hour (Sunday = 0)."}, t.activity)
+	sdk.AddTool(s, &sdk.Tool{Name: "annotations", Title: "Chart annotations", Annotations: ro,
+		Description: "Read-only list of the notes pinned to moments on a site's traffic chart: each has an RFC 3339 timestamp, optional text and an optional #RRGGBB colour. Useful for explaining a spike or dip."}, t.annotations)
 	return s
 }
 
@@ -120,6 +125,8 @@ func normRange(r string) (string, error) {
 	switch r {
 	case "":
 		return "7d", nil
+	case "90m", "ninety minutes", "1h30m":
+		return "90m", nil
 	case "24h", "1d", "day", "today":
 		return "24h", nil
 	case "48h", "2d", "two days":
@@ -808,4 +815,62 @@ func (t *tools) activity(ctx context.Context, _ *sdk.CallToolRequest, in Activit
 	}
 	act.Range = rng
 	return nil, ActivityOut{Site: s.Name, Range: rng, Activity: act}, nil
+}
+
+// ---- annotations ----
+
+type AnnotationsIn struct {
+	Site  string `json:"site" jsonschema:"site id, name or domain"`
+	Range string `json:"range,omitempty" jsonschema:"90m, 24h, 48h, 7d, 30d, 90d or 180d; default 30d. Ignored when from and to are given"`
+	From  string `json:"from,omitempty" jsonschema:"optional YYYY-MM-DD start of an explicit window"`
+	To    string `json:"to,omitempty" jsonschema:"optional YYYY-MM-DD inclusive end of an explicit window"`
+	Limit int    `json:"limit,omitempty" jsonschema:"1-500, default 100"`
+}
+
+type AnnotationsOut struct {
+	Site        string                   `json:"site"`
+	Range       string                   `json:"range"`
+	Annotations []annotations.Annotation `json:"annotations" jsonschema:"oldest first"`
+}
+
+func (t *tools) annotations(ctx context.Context, _ *sdk.CallToolRequest, in AnnotationsIn) (*sdk.CallToolResult, AnnotationsOut, error) {
+	s, err := t.resolve(ctx, in.Site)
+	if err != nil {
+		return nil, AnnotationsOut{}, err
+	}
+	if in.Range == "" && in.From == "" && in.To == "" {
+		in.Range = "30d"
+	}
+	rng, err := normRange(in.Range)
+	if err != nil {
+		return nil, AnnotationsOut{}, err
+	}
+	limit := in.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	from, to, _ := stats.Window(rng, t.st.Now())
+	if in.From != "" || in.To != "" {
+		f, t2, _, ok := stats.ParseCustom(map[string]string{"from": in.From, "to": in.To})
+		if !ok {
+			return nil, AnnotationsOut{}, fmt.Errorf("from and to must be YYYY-MM-DD dates with to on or after from")
+		}
+		from, to, rng = f, t2, "custom"
+	}
+	out := AnnotationsOut{Site: s.Name, Range: rng, Annotations: []annotations.Annotation{}}
+	if t.st.Annotations == nil {
+		return nil, out, nil
+	}
+	list, err := t.st.Annotations.List(ctx, s.ID, from, to)
+	if err != nil {
+		return nil, AnnotationsOut{}, err
+	}
+	if len(list) > limit {
+		list = list[:limit]
+	}
+	out.Annotations = list
+	return nil, out, nil
 }

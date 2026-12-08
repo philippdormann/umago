@@ -1,7 +1,9 @@
 // Thin typed client for the Umago API.
 
-export type Range = '24h' | '48h' | '7d' | '30d' | '90d' | '180d' | 'custom'
-export const RANGES: Exclude<Range, 'custom'>[] = ['24h', '48h', '7d', '30d', '90d', '180d']
+export type Range = '90m' | '24h' | '48h' | '7d' | '30d' | '90d' | '180d' | 'custom'
+export const RANGES: Exclude<Range, 'custom'>[] = ['90m', '24h', '48h', '7d', '30d', '90d', '180d']
+/** prev keeps the old overlay; week aligns weekdays, year is year-over-year. */
+export type CompareMode = 'prev' | 'week' | 'year' | 'custom'
 export const DEFAULT_RANGE: Range = '7d'
 export const isRange = (v: string): v is Range => (RANGES as string[]).includes(v) || v === 'custom'
 
@@ -52,7 +54,7 @@ export interface Summary {
   range: Range
   from: string
   to: string
-  bucket: 'hour' | 'day'
+  bucket: 'minute' | 'hour' | 'day'
   totals: Totals
   previous: Totals
   series: Point[]
@@ -62,8 +64,23 @@ export interface Summary {
   truncated?: boolean
   previous_unavailable?: boolean
   retention_days?: number
+  compare_kind?: CompareMode
+  compare_from?: string
+  compare_to?: string
   prev_series?: Point[]
   prev_breakdowns?: Record<Dim, Row[]>
+}
+
+/** A note pinned to a moment on the chart. */
+export interface Annotation {
+  id: string
+  site_id: string
+  ts: string
+  text: string
+  /** #RGB / #RRGGBB, or '' to use the theme accent. */
+  color: string
+  created_at: string
+  updated_at: string
 }
 
 export interface Live {
@@ -477,7 +494,7 @@ export const api = {
   shares: (id: string) => request<{ shares: Share[] }>('GET', `/api/v1/sites/${id}/shares`),
   createShare: (id: string) => request<Share>('POST', `/api/v1/sites/${id}/shares`),
   deleteShare: (id: string, sid: string) => request<void>('DELETE', `/api/v1/sites/${id}/shares/${sid}`),
-  publicShare: (slug: string, range?: string) => request<{ site: { name: string; domain: string }; live: number; stats: Summary }>('GET', `/api/v1/share/${slug}${range ? `?range=${range}` : ''}`),
+  publicShare: (slug: string, range?: string) => request<{ site: { name: string; domain: string }; live: number; stats: Summary; annotations?: Annotation[] }>('GET', `/api/v1/share/${slug}${range ? `?range=${range}` : ''}`),
 
   sites: () => request<{ sites: Site[]; all: AllSites }>('GET', '/api/v1/sites'),
   site: (id: string) => request<Site>('GET', `/api/v1/sites/${id}`),
@@ -494,10 +511,20 @@ export const api = {
   // An empty range asks the server for the site's own default; the answer says which it used.
   /** Weekday x hour activity heatmap from hourly rollups; defaults to 7d. */
   activity: (id: string, range?: Exclude<Range, 'custom'>) => request<Activity>('GET', `/api/v1/sites/${id}/activity${range ? `?range=${range}` : ''}`),
-  stats: (id: string, range: Range | '', filters: Filters = {}, opts: { compare?: boolean; from?: string; to?: string } = {}) => {
-    const extra = (range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : '') + (opts.compare ? '&compare=prev' : '')
+  stats: (id: string, range: Range | '', filters: Filters = {}, opts: { compare?: CompareMode | boolean; compareFrom?: string; compareTo?: string; from?: string; to?: string } = {}) => {
+    const cmp = opts.compare === true ? 'prev' : opts.compare
+    const extra = (range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : '')
+      + (cmp ? `&compare=${cmp}` : '')
+      + (cmp === 'custom' && opts.compareFrom && opts.compareTo ? `&compare_from=${encodeURIComponent(opts.compareFrom)}&compare_to=${encodeURIComponent(opts.compareTo)}` : '')
     return request<{ site: Site; live: number; stats: Summary }>('GET', `/api/v1/sites/${id}/stats?range=${range}${extra}${filterQuery(filters)}`)
   },
+  annotations: (id: string, range: Range, opts: { from?: string; to?: string } = {}) => {
+    const extra = range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : ''
+    return request<{ annotations: Annotation[] }>('GET', `/api/v1/sites/${id}/annotations?range=${range}${extra}`)
+  },
+  createAnnotation: (id: string, input: { ts: string; text?: string; color?: string }) => request<Annotation>('POST', `/api/v1/sites/${id}/annotations`, input),
+  updateAnnotation: (id: string, aid: string, patch: { ts?: string; text?: string; color?: string }) => request<Annotation>('PUT', `/api/v1/sites/${id}/annotations/${aid}`, patch),
+  deleteAnnotation: (id: string, aid: string) => request<void>('DELETE', `/api/v1/sites/${id}/annotations/${aid}`),
   eventData: (id: string, event: string, range: Range, key = '', opts: { from?: string; to?: string } = {}) => {
     const extra = range === 'custom' && opts.from && opts.to ? `&from=${opts.from}&to=${opts.to}` : ''
     return request<{ event: string; key?: string; range: Range; keys?: EventKey[]; values?: EventValue[]; grand_total?: number; truncated?: boolean }>(
