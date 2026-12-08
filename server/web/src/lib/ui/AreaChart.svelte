@@ -185,8 +185,8 @@
 </div>
 
 <style>
-  /* Break out of the content column to the viewport edges, like the reference. */
-  .wrap { width: 100vw; max-width: 100vw; margin-left: calc(50% - 50vw); display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+  /* Stay inside the content column; a 100vw breakout overflows by the scrollbar width. */
+  .wrap { width: 100%; max-width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
   .chart { position: relative; width: 100%; height: 220px; touch-action: pan-y; }
   svg { display: block; overflow: visible; }
   .marker { position: absolute; top: 8px; transform: translateX(-50%); pointer-events: none; }
@@ -204,7 +204,7 @@
   .dot.people { background: var(--up-accent-line); }
   .dot.views { background: var(--up-text-on-dark-muted); }
   .dot.revenue { background: var(--up-revenue); }
-  .axis { position: relative; display: flex; align-items: center; justify-content: space-between; height: 20px; padding: 0 var(--up-page-pad); box-sizing: border-box; }
+  .axis { position: relative; display: flex; align-items: center; justify-content: space-between; height: 20px; box-sizing: border-box; }
   .edge { font: var(--up-type-caption); color: var(--up-text-muted); background: var(--up-bg); position: relative; z-index: 1; padding: 0 4px; }
   .dots { position: absolute; left: 0; right: 0; top: 0; height: 20px; }
   .tick { position: absolute; top: 8px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--up-border-control); }
