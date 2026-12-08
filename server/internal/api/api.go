@@ -178,6 +178,7 @@ func (s *Server) Handler() http.Handler {
 		s.Now = time.Now
 	}
 	mux := http.NewServeMux()
+	shareUnlockLimit := newRateLimiter(10, time.Minute, s.Now)
 	mux.HandleFunc("GET /health", s.health)
 
 	// Public.
@@ -201,6 +202,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/auth/2fa/confirm", s.adminAuth(s.totpConfirm))
 	mux.Handle("POST /api/v1/auth/2fa/disable", s.adminAuth(s.totpDisable))
 	mux.HandleFunc("GET /api/v1/share/{slug}", s.publicShare)
+	mux.HandleFunc("GET /api/v1/share/{slug}/widget", s.shareWidget)
+	mux.HandleFunc("POST /api/v1/share/{slug}/unlock", func(w http.ResponseWriter, r *http.Request) {
+		if !shareUnlockLimit.allow(s.clientIP(r)) {
+			w.Header().Set("Retry-After", "60")
+			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many unlock attempts, retry in a minute")
+			return
+		}
+		s.unlockShare(w, r)
+	})
 
 	// Admin.
 	mux.Handle("GET /api/v1/sites", s.adminAuth(s.listSites))
@@ -282,6 +292,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/teams/{tid}/members/{uid}", s.adminAuth(s.removeMember))
 	mux.Handle("GET /api/v1/sites/{id}/shares", s.adminAuth(s.listShares))
 	mux.Handle("POST /api/v1/sites/{id}/shares", s.adminAuth(s.createShare))
+	mux.Handle("PUT /api/v1/sites/{id}/shares/{sid}", s.adminAuth(s.updateShare))
 	mux.Handle("DELETE /api/v1/sites/{id}/shares/{sid}", s.adminAuth(s.deleteShare))
 	mux.Handle("POST /api/v1/rollup", s.adminAuth(s.rollupNow))
 	mux.Handle("GET /api/v1/export", s.adminAuth(s.export))
@@ -1171,6 +1182,25 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if len(strings.TrimSpace(string(b))) == 0 {
 		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be a JSON object")
 		return false
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON: "+err.Error())
+		return false
+	}
+	return true
+}
+
+// readJSONOptional accepts an empty body as a zero value, so older clients
+// can keep minting a plain share link without sending JSON.
+func readJSONOptional(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	b, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "request body must be 1 MB or smaller")
+		return false
+	}
+	if len(strings.TrimSpace(string(b))) == 0 {
+		return true
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON: "+err.Error())

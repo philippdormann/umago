@@ -216,7 +216,9 @@ Reports run on the same minute tick as rollup rebuilds. `UMAGO_SMTP_TLS=none` on
 
 Set `UMAGO_ADMIN_USER` and `UMAGO_ADMIN_PASSWORD` and the UI shows a sign-in screen; that login becomes the first admin account. Admins invite members (site managers) and viewers (read-only) in **Settings → Users**, group them in **Teams**, and pin sites to a team from the site's settings. Sessions last 30 days, survive restarts, and are invalidated when the password changes. TOTP two-factor lives in **Settings → Security**. Leave both env vars unset and everything is open. Only do that behind your own proxy, Tailscale or VPN.
 
-**Sharing.** Each site's settings can mint public share links: read-only dashboard URLs (`/share/…`) showing traffic with no login and no settings. Revoking the link kills it.
+**Sharing.** Each site's settings can mint read-only dashboard URLs (`/share/…`) showing traffic with no login and no settings. A link can be password protected (the password is checked once per device and kept in an HttpOnly cookie) or locked to a saved segment, so viewers see only matching visitors and cannot change the filter. Revoking the link kills it.
+
+Add `?header=0` to a share URL for a wallboard iframe with no site header or range picker, or `?widget=1` for a small live-visitor widget that refreshes once a minute. Both honour the password and segment lock; the site settings can copy ready-made iframe snippets for each.
 
 ## MCP (for AI agents)
 
@@ -266,7 +268,9 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | POST | `/api/v1/batch` | none | Ingest up to 50 events; always 202 |
 | GET | `/l/:slug` | none | Short link: records a click, 302s to the target |
 | GET | `/p/:slug` | none | Tracking pixel: records a hit, serves a 1px gif |
-| GET | `/api/v1/share/:slug` | none | Public dashboard data for a share link |
+| GET | `/api/v1/share/:slug` | none | Public dashboard data for a share link (`401 password_required` until unlocked) |
+| GET | `/api/v1/share/:slug/widget` | none | Live visitor count for a widget or iframe |
+| POST | `/api/v1/share/:slug/unlock` | none | Check `{password}` and set a scoped HttpOnly cookie (10 attempts/minute per IP) |
 | GET | `/api/v1/theme` | none | `{accent, title}` for the UI |
 | GET/POST | `/api/v1/sites` | admin | List (with 7-day card and live count) / create `{name?, domain}` |
 | GET/PATCH/DELETE | `/api/v1/sites/:id` | admin | Manage `{name?, domain?, home_country?, owner_team_id?}` |
@@ -290,7 +294,8 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | PUT/DELETE | `/api/v1/segments/:sid` | admin | Edit `{name, conditions}` / delete a segment (personal segments stay private to their owner) |
 | GET/POST | `/api/v1/sites/:id/links` | admin | List / create `{slug, url, name?, kind?}` short links and pixels |
 | DELETE | `/api/v1/sites/:id/links/:linkID` | admin | Delete a link |
-| GET/POST | `/api/v1/sites/:id/shares` | admin | List / mint public share links |
+| GET/POST | `/api/v1/sites/:id/shares` | admin | List / mint share links; POST accepts optional `{password?, segment_id?}` |
+| PUT | `/api/v1/sites/:id/shares/:sid` | admin | Set/clear a link's password or segment lock (`clear_password`, `clear_segment`); the slug stays the same |
 | GET/PATCH | `/api/v1/sites/:id/mail-report` | admin | Read / set `{schedule, recipients}` for the site's email reports (`off`, `weekly`, `monthly`, `both`) |
 | DELETE | `/api/v1/sites/:id/shares/:sid` | admin | Revoke a share link |
 | GET | `/api/v1/sites/:id/live` | admin | Last 5 minutes by country and top live pages, per-minute visitors for the last 30 minutes |

@@ -24,7 +24,7 @@ func TestOpenAPISpec(t *testing.T) {
 		t.Fatal("spec needs openapi and paths")
 	}
 	paths := v["paths"].(map[string]any)
-	for _, p := range []string{"/health", "/api/v1/collect", "/api/v1/sites", "/api/v1/sites/{id}/stats", "/api/v1/sites/{id}/breakdown", "/api/v1/sites/{id}/journeys", "/api/v1/sites/{id}/notifications", "/api/v1/sites/{id}/notifications/{rid}", "/api/v1/sites/{id}/notifications/{rid}/test", "/api/v1/geoip", "/api/v1/imports", "/api/v1/imports/preview", "/api/v1/imports/{id}", "/api/v1/openapi.json", "/mcp"} {
+	for _, p := range []string{"/health", "/api/v1/collect", "/api/v1/sites", "/api/v1/sites/{id}/stats", "/api/v1/sites/{id}/breakdown", "/api/v1/sites/{id}/journeys", "/api/v1/sites/{id}/notifications", "/api/v1/sites/{id}/notifications/{rid}", "/api/v1/sites/{id}/notifications/{rid}/test", "/api/v1/share/{slug}/widget", "/api/v1/share/{slug}/unlock", "/api/v1/geoip", "/api/v1/imports", "/api/v1/imports/preview", "/api/v1/imports/{id}", "/api/v1/openapi.json", "/mcp"} {
 		if paths[p] == nil {
 			t.Fatalf("spec missing path %s", p)
 		}

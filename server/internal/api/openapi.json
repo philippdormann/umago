@@ -165,7 +165,37 @@
         "parameters": [{ "$ref": "#/components/parameters/ShareSlug" }],
         "responses": {
           "200": { "description": "site, live count and stats", "content": { "application/json": { "schema": { "type": "object", "properties": { "site": { "type": "object" }, "live": { "type": "integer" }, "stats": { "$ref": "#/components/schemas/Summary" } } } } } },
+          "401": { "description": "password required", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "no such share", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/v1/share/{slug}/widget": {
+      "get": {
+        "tags": ["sites"],
+        "summary": "Live visitor count for a share widget",
+        "description": "Refreshes once a minute in the share widget view. Still requires the share password cookie when the link is protected.",
+        "security": [],
+        "parameters": [{ "$ref": "#/components/parameters/ShareSlug" }],
+        "responses": {
+          "200": { "description": "site name and live visitors", "content": { "application/json": { "schema": { "type": "object", "properties": { "name": { "type": "string" }, "live": { "type": "integer" } } } } } },
+          "404": { "description": "no such share or not unlocked", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/v1/share/{slug}/unlock": {
+      "post": {
+        "tags": ["sites"],
+        "summary": "Unlock a password-protected share",
+        "description": "At most 10 attempts per minute per client IP. On success sets a scoped HttpOnly cookie valid for 30 days.",
+        "security": [],
+        "parameters": [{ "$ref": "#/components/parameters/ShareSlug" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["password"], "properties": { "password": { "type": "string" } } } } } },
+        "responses": {
+          "204": { "description": "unlocked" },
+          "401": { "description": "wrong password", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "no such protected share", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "description": "too many attempts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },
@@ -679,16 +709,29 @@
         "tags": ["integrations"],
         "summary": "List public share links",
         "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
-        "responses": { "200": { "description": "shares", "content": { "application/json": { "schema": { "type": "object" } } } } }
+        "responses": { "200": { "description": "shares", "content": { "application/json": { "schema": { "type": "object", "properties": { "shares": { "type": "array", "items": { "$ref": "#/components/schemas/Share" } } } } } } } }
       },
       "post": {
         "tags": ["integrations"],
-        "summary": "Mint a public share link",
+        "summary": "Mint a share link",
+        "description": "An empty body mints a plain public link. A password is checked once per device and never returned; a segment_id locks the link to a saved segment.",
         "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
-        "responses": { "201": { "description": "share", "content": { "application/json": { "schema": { "type": "object" } } } } }
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShareInput" } } } },
+        "responses": { "201": { "description": "share", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Share" } } } } }
       }
     },
     "/api/v1/sites/{id}/shares/{sid}": {
+      "put": {
+        "tags": ["integrations"],
+        "summary": "Change a share link's password or segment lock",
+        "description": "The slug does not change. Omitted fields keep their current values; clear_password and clear_segment remove them.",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/ShareId" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShareInput" } } } },
+        "responses": {
+          "200": { "description": "updated share", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Share" } } } },
+          "404": { "description": "no such share", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      },
       "delete": {
         "tags": ["integrations"],
         "summary": "Revoke a share link",
@@ -1188,6 +1231,8 @@
           "updated_at": { "type": "string" }
         }
       },
+      "Share": { "type": "object", "properties": { "id": { "type": "string" }, "site_id": { "type": "string" }, "slug": { "type": "string" }, "created_at": { "type": "string" }, "created_by": { "type": "string" }, "password_protected": { "type": "boolean" }, "segment_id": { "type": "string" }, "segment_name": { "type": "string" } } },
+      "ShareInput": { "type": "object", "properties": { "password": { "type": "string", "description": "Up to 72 bytes; omitted keeps the current password on update." }, "clear_password": { "type": "boolean", "description": "Remove the password on update." }, "segment_id": { "type": "string", "description": "A saved segment belonging to the site; omitted keeps the current lock." }, "clear_segment": { "type": "boolean", "description": "Remove the segment lock on update." } } },
       "FunnelStep": { "type": "object", "required": ["type", "value"], "properties": { "type": { "type": "string", "enum": ["page", "event"] }, "value": { "type": "string" } } },
       "Funnel": { "type": "object", "properties": { "id": { "type": "string" }, "site_id": { "type": "string" }, "name": { "type": "string" }, "steps": { "type": "array", "items": { "$ref": "#/components/schemas/FunnelStep" } }, "created_at": { "type": "string" }, "updated_at": { "type": "string" } } },
       "JourneyReport": { "type": "object", "properties": { "steps": { "type": "integer" }, "visits": { "type": "integer" }, "paths": { "type": "array", "items": { "type": "object", "properties": { "pages": { "type": "array", "items": { "type": "string" } }, "visits": { "type": "integer" }, "rate": { "type": "number" } } } }, "step_pages": { "type": "array", "items": { "type": "array", "items": { "type": "object", "properties": { "page": { "type": "string" }, "visits": { "type": "integer" } } } } }, "transitions": { "type": "array", "items": { "type": "object", "properties": { "step": { "type": "integer" }, "from": { "type": "string" }, "to": { "type": "string" }, "visits": { "type": "integer" } } } }, "truncated": { "type": "boolean" } } },

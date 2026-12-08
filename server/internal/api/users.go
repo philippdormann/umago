@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"strings"
 
 	"github.com/philippdormann/umago/server/internal/annotations"
+	"github.com/philippdormann/umago/server/internal/auth"
 	"github.com/philippdormann/umago/server/internal/stats"
 	"github.com/philippdormann/umago/server/internal/users"
 )
@@ -337,11 +340,43 @@ func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request) {
 
 // ---- shares ----
 
+// shareCookieName is safe to build from a slug: users.Share validates the
+// slug against [A-Za-z0-9_-].
+func shareCookieName(slug string) string { return "umago_share_" + slug }
+
+func shareUnlocked(r *http.Request, sh users.Share) bool {
+	if !sh.PasswordProtected {
+		return true
+	}
+	c, err := r.Cookie(shareCookieName(sh.Slug))
+	return err == nil && c.Value != "" && auth.Equal(c.Value, sh.Token())
+}
+
+func setShareCookie(w http.ResponseWriter, r *http.Request, sh users.Share) {
+	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	http.SetCookie(w, &http.Cookie{
+		Name: shareCookieName(sh.Slug), Value: sh.Token(), Path: "/",
+		MaxAge: 30 * 24 * 60 * 60, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) enrichShare(ctx context.Context, sh *users.Share) {
+	if sh.SegmentID == "" || s.Segments == nil {
+		return
+	}
+	if seg, err := s.Segments.GetByID(ctx, sh.SegmentID); err == nil {
+		sh.SegmentName = seg.Name
+	}
+}
+
 func (s *Server) listShares(w http.ResponseWriter, r *http.Request) {
 	list, err := s.Users.ListShares(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	for i := range list {
+		s.enrichShare(r.Context(), &list[i])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"shares": list})
 }
@@ -352,12 +387,43 @@ func (s *Server) createShare(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "login_required", "sign in to Umago")
 		return
 	}
-	sh, err := s.Users.CreateShare(r.Context(), r.PathValue("id"), creatorLabel(id))
+	var in users.ShareInput
+	if !readJSONOptional(w, r, &in) {
+		return
+	}
+	if in.SegmentID != "" && s.Segments != nil {
+		if _, err := s.Segments.Get(r.Context(), r.PathValue("id"), in.SegmentID); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	sh, err := s.Users.CreateShare(r.Context(), r.PathValue("id"), creatorLabel(id), in)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	s.enrichShare(r.Context(), &sh)
 	writeJSON(w, http.StatusCreated, sh)
+}
+
+func (s *Server) updateShare(w http.ResponseWriter, r *http.Request) {
+	var in users.ShareInput
+	if !readJSONOptional(w, r, &in) {
+		return
+	}
+	if in.SegmentID != "" && s.Segments != nil {
+		if _, err := s.Segments.Get(r.Context(), r.PathValue("id"), in.SegmentID); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	sh, err := s.Users.UpdateShare(r.Context(), r.PathValue("id"), r.PathValue("sid"), in)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.enrichShare(r.Context(), &sh)
+	writeJSON(w, http.StatusOK, sh)
 }
 
 func (s *Server) deleteShare(w http.ResponseWriter, r *http.Request) {
@@ -368,10 +434,32 @@ func (s *Server) deleteShare(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// publicShare serves a site's default-range dashboard data for a slug.
-func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
+// unlockShare checks a share password and sets a scoped, HttpOnly cookie.
+func (s *Server) unlockShare(w http.ResponseWriter, r *http.Request) {
 	sh, err := s.Users.ShareBySlug(r.Context(), r.PathValue("slug"))
-	if err != nil {
+	if err != nil || !sh.PasswordProtected {
+		writeError(w, http.StatusNotFound, "not_found", "no such protected share")
+		return
+	}
+	var in struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !sh.CheckPassword(in.Password) {
+		writeError(w, http.StatusUnauthorized, "invalid_password", "That password is not correct.")
+		return
+	}
+	setShareCookie(w, r, sh)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// shareWidget serves just the live visitor count for an iframe or a small
+// widget. It is still subject to the link's password and segment lock.
+func (s *Server) shareWidget(w http.ResponseWriter, r *http.Request) {
+	sh, err := s.Users.ShareBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil || !shareUnlocked(r, sh) {
 		writeError(w, http.StatusNotFound, "not_found", "no such share")
 		return
 	}
@@ -380,20 +468,59 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such share")
 		return
 	}
-	s.freshen(r.Context())
-	rng := siteRange(r.URL.Query().Get("range"), st)
-	sum, err := s.Stats.Summary(r.Context(), st.ID, rng, s.Now(), 10)
+	live, _ := s.Stats.LiveVisitors(r.Context(), st.ID, s.Now())
+	writeJSON(w, http.StatusOK, map[string]any{"name": st.Name, "live": live})
+}
+
+// publicShare serves a site's default-range dashboard data for a slug.
+func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
+	sh, err := s.Users.ShareBySlug(r.Context(), r.PathValue("slug"))
 	if err != nil {
-		s.fail(w, err)
+		writeError(w, http.StatusNotFound, "not_found", "no such share")
 		return
 	}
-	live, _ := s.Stats.LiveVisitors(r.Context(), st.ID, s.Now())
+	if !shareUnlocked(r, sh) {
+		writeError(w, http.StatusUnauthorized, "password_required", "This link is password protected.")
+		return
+	}
+	st, err := s.Sites.Get(r.Context(), sh.SiteID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "no such share")
+		return
+	}
+	s.freshen(r.Context())
+	now := s.Now()
+	rng := siteRange(r.URL.Query().Get("range"), st)
 	if !stats.ValidRange(rng) {
 		rng = stats.DefaultRange
 	}
+	from, to, bucket := stats.Window(rng, now)
+	var sum stats.Summary
+	if sh.SegmentID != "" {
+		if s.Segments == nil {
+			writeError(w, http.StatusNotFound, "not_found", "this link's segment is unavailable")
+			return
+		}
+		seg, err := s.Segments.GetByID(r.Context(), sh.SegmentID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "not_found", "this link's segment is unavailable")
+			return
+		}
+		sum, err = s.Stats.SegmentedSummaryCustom(r.Context(), st.ID, rng, from, to, bucket, now, 10, seg.Conditions, s.retentionDays(r))
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+	} else {
+		sum, err = s.Stats.Summary(r.Context(), st.ID, rng, now, 10)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	live, _ := s.Stats.LiveVisitors(r.Context(), st.ID, now)
 	notes := []annotations.Annotation{}
 	if s.Annotations != nil {
-		from, to, _ := stats.Window(rng, s.Now())
 		if a, err := s.Annotations.List(r.Context(), st.ID, from, to); err == nil {
 			notes = a
 		}

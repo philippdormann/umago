@@ -6,6 +6,7 @@
   import AreaChart from '../lib/ui/AreaChart.svelte'
   import BarList from '../lib/ui/BarList.svelte'
   import Button from '../lib/ui/Button.svelte'
+  import Input from '../lib/ui/Input.svelte'
   import MetricStat from '../lib/ui/MetricStat.svelte'
   import Segment from '../lib/ui/Segment.svelte'
 
@@ -17,6 +18,14 @@
   let live = $state(0)
   let missing = $state(false)
   let failed = $state(false)
+  let locked = $state(false)
+  let password = $state('')
+  let passwordError = $state('')
+  let checking = $state(false)
+  const params = new URLSearchParams(location.search)
+  const widget = params.get('widget') === '1'
+  const wallboard = params.get('header') === '0'
+  let widgetLive = $state(0)
   // The dashboard opens on the range the server answers with. Learning it
   // from the first call costs no extra round trip.
   let range = $state<Range | ''>('')
@@ -45,12 +54,52 @@
     } catch (e: any) {
       if (e?.status === 404) {
         missing = true
+      } else if (e?.status === 401) {
+        locked = true
       } else {
         failed = true
         pushToast(e?.message ? `Could not load this dashboard: ${e.message}` : 'Could not load this dashboard.')
       }
     }
   }
+
+  async function unlock() {
+    if (!password) {
+      passwordError = 'Enter the password for this link.'
+      return
+    }
+    checking = true
+    passwordError = ''
+    try {
+      await api.unlockShare(slug, password)
+      locked = false
+      password = ''
+      requested = ''
+      await load()
+    } catch (e: any) {
+      passwordError = e?.status === 401 ? 'That password is not correct.' : 'Could not check that password. Try again.'
+    } finally {
+      checking = false
+    }
+  }
+
+  $effect(() => {
+    if (!widget || locked || missing) return
+    let alive = true
+    const refresh = () =>
+      api
+        .shareWidget(slug)
+        .then((r) => {
+          if (alive) widgetLive = r.live
+        })
+        .catch(() => {})
+    refresh()
+    const timer = window.setInterval(refresh, 60_000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  })
 
   $effect(() => {
     if (slug !== seen) {
@@ -83,7 +132,24 @@
   const chartRange = $derived(range || stats?.range || DEFAULT_RANGE)
 </script>
 
-{#if stats}
+{#if widget}
+  <div class="widget">
+    <span class="dot" class:busy={widgetLive > 0}></span>
+    <span class="widget-count">{widgetLive}</span>
+    <span class="widget-label">online{locked ? ' · link locked' : ''}</span>
+  </div>
+{:else if locked}
+  <div class="missing-card">
+    <h2 class="missing-title">This dashboard is password protected</h2>
+    <p class="muted">Enter the password that came with the link. It stays in a browser cookie on this device.</p>
+    <form class="unlock" onsubmit={(e) => { e.preventDefault(); void unlock() }}>
+      <Input type="password" aria-label="Link password" bind:value={password} autocomplete="current-password" placeholder="Password" />
+      <Button type="submit" size="sm" disabled={checking}>{checking ? 'Checking…' : 'Unlock dashboard'}</Button>
+    </form>
+    {#if passwordError}<p class="form-error" role="alert">{passwordError}</p>{/if}
+  </div>
+{:else if stats}
+  {#if !wallboard}
   <div class="title">
     <h1 class="name">{name}</h1>
     <span class="domain">{domain}</span>
@@ -91,6 +157,7 @@
     <span class="spacer"></span>
     <div class="ranges"><Segment options={RANGES.map((r) => ({ value: r, label: r }))} value={chartRange} gap={14} onchange={(r) => (range = r)} /></div>
   </div>
+  {/if}
 
   {#if isEmpty}
     <div class="empty-hero">
@@ -148,6 +215,7 @@
   .domain { font: var(--up-type-meta); color: var(--up-text-muted); }
   .live { display: flex; align-items: center; gap: 6px; font: var(--up-type-meta); color: var(--up-text-muted); margin-left: 6px; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--up-accent); }
+  .dot.busy { background: var(--up-operational-strong); }
   .spacer { flex: 1; }
   .strip { display: flex; }
   .metrics { display: flex; gap: 28px; flex-wrap: wrap; }
@@ -157,6 +225,11 @@
   .missing-card { border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-card); padding: 28px; display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
   .missing-title { font: var(--up-type-setting); }
   .missing-actions { margin-top: 8px; }
+  .unlock { display: flex; align-items: end; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .form-error { font: var(--up-type-meta); color: var(--up-degraded-strong); margin: 8px 0 0; }
+  .widget { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; }
+  .widget-count { font: var(--up-type-metric); letter-spacing: -0.01em; }
+  .widget-label { font: var(--up-type-meta); color: var(--up-text-secondary); }
   .empty-hero { border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-card); padding: 28px 28px 24px; display: flex; flex-direction: column; gap: 12px; background: linear-gradient(180deg, var(--up-accent-tint) 0%, var(--up-bg) 55%); }
   .empty-status { display: inline-flex; align-items: center; gap: 8px; font: var(--up-type-small); color: var(--up-text-muted); }
   .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--up-accent); animation: pulse 1.8s ease-out infinite; }

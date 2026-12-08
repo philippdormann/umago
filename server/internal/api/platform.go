@@ -28,7 +28,7 @@ type identity struct {
 func (s *Server) identify(r *http.Request) (identity, bool) {
 	// Public share links grant read-only access to one site's GET endpoints.
 	if slug := strings.TrimSpace(r.URL.Query().Get("share")); slug != "" && r.Method == http.MethodGet && r.PathValue("id") != "" {
-		if sh, err := s.Users.ShareBySlug(r.Context(), slug); err == nil && sh.SiteID == r.PathValue("id") {
+		if sh, err := s.Users.ShareBySlug(r.Context(), slug); err == nil && sh.SiteID == r.PathValue("id") && shareUnlocked(r, sh) {
 			return identity{role: users.RoleViewer, share: true}, true
 		}
 		return identity{}, false

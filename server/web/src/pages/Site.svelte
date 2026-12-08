@@ -1,6 +1,6 @@
 <script lang="ts">
   // Per-site dashboard: metrics, chart, breakdowns, world map, settings.
-  import { api, conditionsFromURL, DEFAULT_RANGE, flatFilters, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Condition, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type Operator, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
+  import { api, conditionsFromURL, DEFAULT_RANGE, flatFilters, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Condition, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type Operator, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Segment as SavedSegment, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
   import { setAccentOverride } from '../lib/accent'
   import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
   import { pageIn, panel } from '../lib/motion'
@@ -113,6 +113,11 @@
   })
   // Public share links: read-only dashboard URLs for one site.
   let shares = $state<Share[]>([])
+  let shareForm = $state(false)
+  let sharePassword = $state('')
+  let shareSegment = $state('')
+  let shareSegments = $state<SavedSegment[]>([])
+  let copiedEmbedId = $state<string | null>(null)
   let teams = $state<Team[]>([])
   async function loadShares() {
     try {
@@ -149,10 +154,27 @@
     loadTeams()
     loadMailReport()
   })
+  async function openShareForm() {
+    shareForm = true
+    sharePassword = ''
+    shareSegment = ''
+    try {
+      shareSegments = (await api.segments(id)).segments
+    } catch {
+      shareSegments = []
+    }
+  }
   async function addShare() {
     try {
-      const sh = await api.createShare(id)
+      const sh = await api.createShare(id, {
+        password: sharePassword || undefined,
+        segment_id: shareSegment || undefined,
+      })
       shares = [...shares, sh]
+      shareForm = false
+      sharePassword = ''
+      shareSegment = ''
+      pushToast('Share link created. Copy its URL below.')
       error = ''
     } catch (e: any) {
       error = e.message
@@ -171,6 +193,19 @@
       .catch((e: any) => (error = e.message))
   }
   const shareURL = (slug: string) => `${location.origin}/share/${slug}`
+  const embedURL = (slug: string) => `${location.origin}/share/${slug}?header=0`
+  const widgetURL = (slug: string) => `${location.origin}/share/${slug}?widget=1`
+  const iframeFor = (url: string, label: string) =>
+    `<iframe src="${url}" title="${label}" style="border:0;width:100%;height:420px" loading="lazy"></iframe>`
+  async function copyEmbed(slug: string, url: string) {
+    try {
+      await navigator.clipboard.writeText(iframeFor(url, `Umago ${slug}`))
+      copiedEmbedId = slug
+      setTimeout(() => {
+        if (copiedEmbedId === slug) copiedEmbedId = null
+      }, 1500)
+    } catch {}
+  }
   async function copyShare(slug: string) {
     try {
       await navigator.clipboard.writeText(shareURL(slug))
@@ -1069,15 +1104,45 @@
         </div>
       {/if}
       <div class="setting links-setting">
-        <div class="text"><div class="label">Share links</div><div class="hint">Public read-only dashboard URLs for this site. Anyone with the link sees traffic, never settings.</div></div>
-        <Button variant="secondary" size="sm" onclick={addShare}>New link</Button>
+        <div class="text"><div class="label">Share links</div><div class="hint">Read-only dashboard URLs. Add a password or lock a link to a saved segment; copy an iframe for a wallboard or a live visitor widget.</div></div>
+        <Button variant="secondary" size="sm" onclick={openShareForm}>New link</Button>
       </div>
       {#if shares.length > 0}
         <div class="table slim3" role="table" aria-label="Share links">
           {#each shares as sh (sh.id)}
-            <div class="tr share-row" role="row"><span role="cell" class="mono">{shareURL(sh.slug)}</span><span role="cell"><button type="button" class="plain" onclick={() => copyShare(sh.slug)}>{copiedShareId === sh.slug ? 'Copied' : 'Copy'}</button></span><span role="cell"><button type="button" class="plain" onclick={() => removeShare(sh)}>Revoke</button></span><span role="cell" class="meta" title={sh.created_at}>by {sh.created_by || 'unknown'} · {fmtExact(sh.created_at)} ({fmtAgo(sh.created_at)})</span></div>
+            <div class="tr share-row" role="row">
+              <span role="cell" class="mono">{shareURL(sh.slug)}</span>
+              <span role="cell" class="meta">{sh.password_protected ? 'Password protected' : 'Public'}{sh.segment_name ? ` · ${sh.segment_name}` : ''}</span>
+              <span role="cell"><button type="button" class="plain" onclick={() => copyShare(sh.slug)}>{copiedShareId === sh.slug ? 'Copied' : 'Copy URL'}</button></span>
+              <span role="cell"><button type="button" class="plain" onclick={() => copyEmbed(sh.slug, embedURL(sh.slug))}>{copiedEmbedId === sh.slug ? 'Copied' : 'Embed'}</button></span>
+              <span role="cell"><button type="button" class="plain" onclick={() => copyEmbed(sh.slug + '-w', widgetURL(sh.slug))}>{copiedEmbedId === sh.slug + '-w' ? 'Copied' : 'Widget'}</button></span>
+              <span role="cell"><button type="button" class="plain" onclick={() => removeShare(sh)}>Revoke</button></span>
+              <span role="cell" class="meta" title={sh.created_at}>by {sh.created_by || 'unknown'} · {fmtExact(sh.created_at)} ({fmtAgo(sh.created_at)})</span>
+            </div>
           {/each}
         </div>
+      {:else}
+        <div class="hint">No share links yet. Create one to publish a read-only dashboard.</div>
+      {/if}
+      {#if shareForm}
+        <Modal title="New share link" subtitle="Anyone with the link can view this site's traffic. Settings stay private." onclose={() => (shareForm = false)}>
+          <form
+            class="modal-form"
+            onsubmit={(e) => {
+              e.preventDefault()
+              void addShare()
+            }}
+          >
+            <Input bind:value={sharePassword} type="password" placeholder="Password (optional)" aria-label="Link password" autocomplete="new-password" />
+            <div class="hint">Leave blank for a public link. Viewers enter the password once per device.</div>
+            <select bind:value={shareSegment} aria-label="Lock to segment">
+              <option value="">All traffic</option>
+              {#each shareSegments as seg (seg.id)}<option value={seg.id}>{seg.name}</option>{/each}
+            </select>
+            <div class="hint">A locked link shows only visitors matching this saved segment. Viewers cannot change it.</div>
+            <div class="modal-actions"><Button variant="secondary" size="sm" onclick={() => (shareForm = false)}>Cancel</Button><Button size="sm" type="submit">Create share link</Button></div>
+          </form>
+        </Modal>
       {/if}
       <div class="setting links-setting">
         <div class="text"><div class="label">Short links & pixels</div><div class="hint">/l/slug redirects and counts a click · /p/slug serves a tracking pixel</div></div>

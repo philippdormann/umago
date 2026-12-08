@@ -513,6 +513,16 @@ export interface Share {
   slug: string
   created_at: string
   created_by: string
+  password_protected: boolean
+  segment_id?: string
+  segment_name?: string
+}
+
+export interface ShareInput {
+  password?: string
+  clear_password?: boolean
+  segment_id?: string
+  clear_segment?: boolean
 }
 
 export interface GeoIPStatus {
@@ -666,8 +676,11 @@ export const api = {
   rotateKey: (id: string) => request<{ key: APIKey; secret: string }>('POST', `/api/v1/keys/${id}/rotate`),
   deleteKey: (id: string) => request<void>('DELETE', `/api/v1/keys/${id}`),
   shares: (id: string) => request<{ shares: Share[] }>('GET', `/api/v1/sites/${id}/shares`),
-  createShare: (id: string) => request<Share>('POST', `/api/v1/sites/${id}/shares`),
+  createShare: (id: string, input?: ShareInput) => request<Share>('POST', `/api/v1/sites/${id}/shares`, input),
+  updateShare: (id: string, sid: string, input: ShareInput) => request<Share>('PUT', `/api/v1/sites/${id}/shares/${sid}`, input),
   deleteShare: (id: string, sid: string) => request<void>('DELETE', `/api/v1/sites/${id}/shares/${sid}`),
+  unlockShare: (slug: string, password: string) => request<void>('POST', `/api/v1/share/${slug}/unlock`, { password }),
+  shareWidget: (slug: string) => request<{ name: string; live: number }>('GET', `/api/v1/share/${slug}/widget`),
   publicShare: (slug: string, range?: string) => request<{ site: { name: string; domain: string }; live: number; stats: Summary; annotations?: Annotation[] }>('GET', `/api/v1/share/${slug}${range ? `?range=${range}` : ''}`),
 
   sites: () => request<{ sites: Site[]; all: AllSites }>('GET', '/api/v1/sites'),
