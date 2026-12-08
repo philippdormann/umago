@@ -135,9 +135,29 @@
       }, 1500)
     } catch {}
   }
-  // The map pulls in MapLibre; load it only once the dashboard is up.
+  // The map pulls in MapLibre; load it only when the map section is about to
+  // scroll into view, so dashboards that never show a map never pay for it.
   let WorldMap = $state<typeof import('../lib/map/WorldMap.svelte').default | null>(null)
   let LiveMap = $state<typeof import('../lib/map/LiveMap.svelte').default | null>(null)
+  let mapsRequested = false
+  function loadMaps() {
+    if (mapsRequested) return
+    mapsRequested = true
+    import('../lib/map/WorldMap.svelte').then((m) => (WorldMap = m.default)).catch(() => (mapsRequested = false))
+    import('../lib/map/LiveMap.svelte').then((m) => (LiveMap = m.default)).catch(() => (mapsRequested = false))
+  }
+  function lazyMaps(node: HTMLElement) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return
+        loadMaps()
+        io.disconnect()
+      },
+      { rootMargin: '200px' },
+    )
+    io.observe(node)
+    return { destroy: () => io.disconnect() }
+  }
   let mapView = $state<'live' | 'range'>('live')
   let liveData = $state<Live | null>(null)
 
@@ -530,10 +550,6 @@
   $effect(() => {
     setAccentOverride(site?.accent ?? '')
     return () => setAccentOverride('')
-  })
-  $effect(() => {
-    import('../lib/map/WorldMap.svelte').then((m) => (WorldMap = m.default)).catch(() => {})
-    import('../lib/map/LiveMap.svelte').then((m) => (LiveMap = m.default)).catch(() => {})
   })
   // Pause live polling while the tab is hidden so background tabs stay quiet.
   $effect(() => {
@@ -1110,7 +1126,7 @@
         {/if}
       </div>
 
-      <div class="map-section">
+      <div class="map-section" use:lazyMaps>
         <div class="head">
           <h2 class="card-title">{mapView === 'live' ? 'Live' : 'Visitors by country'}</h2>
           <div class="map-controls">
