@@ -70,6 +70,10 @@
     sites: 'Websites', site: 'Analytics', settings: 'Settings',
     share: 'Shared dashboard', notfound: 'Not found',
   }
+  // Move focus into the boundary fallback so screen readers announce the error.
+  function focusOnMount(node: HTMLElement) {
+    node.focus()
+  }
   let initialPath = router.path
   $effect(() => {
     const path = router.path
@@ -123,7 +127,7 @@
         {/key}
       {/if}
       {#snippet failed()}
-        <div class="route-error" role="alert">
+        <div class="route-error" role="alert" tabindex="-1" use:focusOnMount>
           <p>This page could not be displayed.</p>
           <button type="button" onclick={() => window.location.reload()}>Reload</button>
         </div>
