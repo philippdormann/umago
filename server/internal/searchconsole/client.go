@@ -106,9 +106,9 @@ func (c *Client) AccessToken(ctx context.Context, refreshToken string) (string, 
 	return body.AccessToken, nil
 }
 
-// Revoke tells Google to forget the grant. Best effort.
-func (c *Client) Revoke(ctx context.Context, refreshToken string) {
-	_ = c.postForm(ctx, c.RevokeURL, url.Values{"token": {refreshToken}}, nil)
+// Revoke tells Google to forget the grant.
+func (c *Client) Revoke(ctx context.Context, refreshToken string) error {
+	return c.postForm(ctx, c.RevokeURL, url.Values{"token": {refreshToken}}, nil)
 }
 
 // Properties lists the Search Console properties the account can read.

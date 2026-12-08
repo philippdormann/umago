@@ -7,10 +7,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/philippdormann/umago/server/internal/database"
+	"fmt"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/secret"
 )
 
 // ErrNotConnected is returned when a site has no Google connection.
@@ -48,23 +50,35 @@ type DayTerm struct {
 	Position    float64
 }
 
-// Store persists connections and search terms.
-type Store struct{ db *database.DB }
+// Store persists connections and search terms. box encrypts refresh tokens
+// before they are written; a nil box keeps them in plaintext.
+type Store struct {
+	db  *database.DB
+	box *secret.Box
+}
 
-// NewStore returns a Store.
-func NewStore(db *database.DB) *Store { return &Store{db: db} }
+// NewStore returns a Store. Pass a nil box when token encryption is not
+// configured; plaintext rows written earlier stay readable either way.
+func NewStore(db *database.DB, box *secret.Box) *Store { return &Store{db: db, box: box} }
 
 const connCols = `site_id, property, email, refresh_token, connected_at, synced_at, sync_error`
 
-func scanConn(row interface{ Scan(...any) error }) (Connection, error) {
+func (s *Store) scanConn(row interface{ Scan(...any) error }) (Connection, error) {
 	var c Connection
-	err := row.Scan(&c.SiteID, &c.Property, &c.Email, &c.RefreshToken, &c.ConnectedAt, &c.SyncedAt, &c.SyncError)
-	return c, err
+	if err := row.Scan(&c.SiteID, &c.Property, &c.Email, &c.RefreshToken, &c.ConnectedAt, &c.SyncedAt, &c.SyncError); err != nil {
+		return c, err
+	}
+	tok, err := s.box.Open(c.RefreshToken)
+	if err != nil {
+		return Connection{}, fmt.Errorf("refresh token for site %s: %w", c.SiteID, err)
+	}
+	c.RefreshToken = tok
+	return c, nil
 }
 
 // Get returns the site's connection or ErrNotConnected.
 func (s *Store) Get(ctx context.Context, siteID string) (Connection, error) {
-	c, err := scanConn(s.db.QueryRowContext(ctx, `SELECT `+connCols+` FROM google_connections WHERE site_id = ?`, siteID))
+	c, err := s.scanConn(s.db.QueryRowContext(ctx, `SELECT `+connCols+` FROM google_connections WHERE site_id = ?`, siteID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Connection{}, ErrNotConnected
 	}
@@ -80,7 +94,7 @@ func (s *Store) List(ctx context.Context) ([]Connection, error) {
 	defer rows.Close()
 	var out []Connection
 	for rows.Next() {
-		c, err := scanConn(rows)
+		c, err := s.scanConn(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -90,10 +104,15 @@ func (s *Store) List(ctx context.Context) ([]Connection, error) {
 }
 
 // Save inserts or replaces a site's connection and clears its terms, since
-// a new connection may point at a different property.
+// a new connection may point at a different property. The refresh token is
+// sealed with the store's key when encryption is configured.
 func (s *Store) Save(ctx context.Context, c Connection) error {
 	if c.ConnectedAt == "" {
 		c.ConnectedAt = ids.Now()
+	}
+	token, err := s.box.Seal(c.RefreshToken)
+	if err != nil {
+		return fmt.Errorf("seal refresh token: %w", err)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -106,7 +125,7 @@ func (s *Store) Save(ctx context.Context, c Connection) error {
 	_, err = tx.ExecContext(ctx, `INSERT INTO google_connections (`+connCols+`) VALUES (?,?,?,?,?,?,?)
 		ON CONFLICT(site_id) DO UPDATE SET property=excluded.property, email=excluded.email, refresh_token=excluded.refresh_token,
 		connected_at=excluded.connected_at, synced_at='', sync_error=''`,
-		c.SiteID, c.Property, c.Email, c.RefreshToken, c.ConnectedAt, "", "")
+		c.SiteID, c.Property, c.Email, token, c.ConnectedAt, "", "")
 	if err != nil {
 		return err
 	}
@@ -152,6 +171,46 @@ func (s *Store) Delete(ctx context.Context, siteID string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// SealAll encrypts stored refresh tokens that predate encryption. It is
+// idempotent: already sealed rows are skipped, so it is safe on every start.
+// With a nil box (encryption disabled) it does nothing.
+func (s *Store) SealAll(ctx context.Context) error {
+	if s.box == nil {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT site_id, refresh_token FROM google_connections`)
+	if err != nil {
+		return err
+	}
+	type legacy struct{ siteID, token string }
+	var pending []legacy
+	for rows.Next() {
+		var siteID, token string
+		if err := rows.Scan(&siteID, &token); err != nil {
+			rows.Close()
+			return err
+		}
+		if !secret.Encrypted(token) {
+			pending = append(pending, legacy{siteID: siteID, token: token})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, l := range pending {
+		sealed, err := s.box.Seal(l.token)
+		if err != nil {
+			return fmt.Errorf("seal refresh token for site %s: %w", l.siteID, err)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE google_connections SET refresh_token = ? WHERE site_id = ?`, sealed, l.siteID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MarkSynced records a sync outcome. An empty errMsg means success.

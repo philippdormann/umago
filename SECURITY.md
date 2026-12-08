@@ -23,3 +23,7 @@ Only the latest release is supported.
   link-local and carrier-grade NAT addresses, including after redirects.
 - Google and Polar credentials live in the database. Protect the `data`
   directory (SQLite) or your Postgres instance as you would any secret.
+- Set `UMAGO_ENCRYPTION_KEY` (32 bytes, base64 or hex) to encrypt stored
+  Google OAuth refresh tokens at rest; without it they are stored in
+  plaintext. Keep the key safe: with it lost, the tokens cannot be read and
+  Google must be reconnected.
