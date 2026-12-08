@@ -27,50 +27,49 @@ func (s *Store) Sessions(ctx context.Context, siteID string, from, to time.Time,
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT visit_id, MIN(ts), MAX(ts),
-		SUM(CASE WHEN kind = 'pageview' THEN 1 ELSE 0 END), SUM(CASE WHEN kind = 'event' THEN 1 ELSE 0 END)
-		FROM events WHERE site_id = ? AND ts >= ? AND ts < ? AND visit_id != ''
-		GROUP BY visit_id ORDER BY MAX(ts) DESC LIMIT ?`,
-		siteID, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), limit)
+	// One query for the whole page: aggregate each visit in the window, rank
+	// its pageviews to find the entry (first) and exit (last) hit, and join
+	// both back. The per-visit lookups this replaces ran twice per row.
+	rows, err := s.db.QueryContext(ctx, `WITH visits AS (
+			SELECT visit_id, MIN(ts) AS started, MAX(ts) AS ended,
+				SUM(CASE WHEN kind = 'pageview' THEN 1 ELSE 0 END) AS pageviews,
+				SUM(CASE WHEN kind = 'event' THEN 1 ELSE 0 END) AS events
+			FROM events WHERE site_id = ? AND ts >= ? AND ts < ? AND visit_id != ''
+			GROUP BY visit_id ORDER BY MAX(ts) DESC LIMIT ?
+		), ranked AS (
+			SELECT e.visit_id, e.path, e.country, e.browser, e.device,
+				ROW_NUMBER() OVER (PARTITION BY e.visit_id ORDER BY e.ts, e.id) AS entry_rank,
+				ROW_NUMBER() OVER (PARTITION BY e.visit_id ORDER BY e.ts DESC, e.id DESC) AS exit_rank
+			FROM events e JOIN visits v ON v.visit_id = e.visit_id
+			WHERE e.site_id = ? AND e.kind = 'pageview'
+		)
+		SELECT v.visit_id, v.started, v.ended, v.pageviews, v.events,
+			COALESCE(en.path, ''), COALESCE(en.country, ''), COALESCE(en.browser, ''), COALESCE(en.device, ''), COALESCE(ex.path, '')
+		FROM visits v
+		LEFT JOIN ranked en ON en.visit_id = v.visit_id AND en.entry_rank = 1
+		LEFT JOIN ranked ex ON ex.visit_id = v.visit_id AND ex.exit_rank = 1`,
+		siteID, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), limit, siteID)
 	if err != nil {
 		return nil, err
 	}
-	type agg struct {
-		visit    string
-		min, max string
-		pv, ev   int
-	}
-	var aggs []agg
+	defer rows.Close()
+	out := []VisitRow{}
 	for rows.Next() {
-		var a agg
-		if err := rows.Scan(&a.visit, &a.min, &a.max, &a.pv, &a.ev); err != nil {
-			rows.Close()
+		var r VisitRow
+		var started, ended string
+		if err := rows.Scan(&r.VisitID, &started, &ended, &r.Pageviews, &r.Events,
+			&r.Entry, &r.Country, &r.Browser, &r.Device, &r.Exit); err != nil {
 			return nil, err
 		}
-		aggs = append(aggs, a)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	out := make([]VisitRow, 0, len(aggs))
-	for _, a := range aggs {
-		r := VisitRow{VisitID: a.visit, Started: a.min, Pageviews: a.pv, Events: a.ev}
-		if t0, e0 := ids.Parse(a.min); e0 == nil {
-			if t1, e1 := ids.Parse(a.max); e1 == nil {
+		r.Started = started
+		if t0, e0 := ids.Parse(started); e0 == nil {
+			if t1, e1 := ids.Parse(ended); e1 == nil {
 				if d := int(t1.Sub(t0).Seconds()); d > 0 {
 					r.Duration = d
 				}
 			}
 		}
-		// Entry/exit paths plus landing-hit attributes.
-		_ = s.db.QueryRowContext(ctx, `SELECT path, country, browser, device FROM events
-			WHERE site_id = ? AND visit_id = ? AND kind = 'pageview' ORDER BY ts, id LIMIT 1`,
-			siteID, a.visit).Scan(&r.Entry, &r.Country, &r.Browser, &r.Device)
-		_ = s.db.QueryRowContext(ctx, `SELECT path FROM events
-			WHERE site_id = ? AND visit_id = ? AND kind = 'pageview' ORDER BY ts DESC, id DESC LIMIT 1`,
-			siteID, a.visit).Scan(&r.Exit)
 		out = append(out, r)
 	}
-	return out, nil
+	return out, rows.Err()
 }
