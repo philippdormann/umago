@@ -12,7 +12,7 @@
   {#each items as t (t.id)}
     <div class="toast">
       <span class="msg">{t.message}</span>
-      <button type="button" class="close" aria-label={`Dismiss: ${t.message}`} onclick={() => dismissToast(t.id)}>×</button>
+      <button type="button" class="close" aria-label={`Dismiss: ${t.message}`} onclick={() => dismissToast(t.id)}><span aria-hidden="true">×</span></button>
     </div>
   {/each}
 </div>

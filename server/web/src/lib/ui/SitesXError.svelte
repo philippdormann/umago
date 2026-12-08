@@ -15,7 +15,7 @@
   <span class="msg">{message}</span>
   <span class="actions">
     <button type="button" class="retry" onclick={onretry}>Retry</button>
-    <button type="button" class="dismiss" aria-label="Dismiss error" title="Dismiss" onclick={ondismiss}>×</button>
+    <button type="button" class="dismiss" aria-label="Dismiss error" title="Dismiss" onclick={ondismiss}><span aria-hidden="true">×</span></button>
   </span>
 </div>
 

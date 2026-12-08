@@ -40,7 +40,7 @@
         <button type="button" class="retry" onclick={onretry}>{retryLabel}</button>
       {/if}
       {#if ondismiss}
-        <button type="button" class="dismiss" onclick={ondismiss} aria-label="Dismiss error">×</button>
+        <button type="button" class="dismiss" onclick={ondismiss} aria-label="Dismiss error"><span aria-hidden="true">×</span></button>
       {/if}
     </div>
   </div>
