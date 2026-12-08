@@ -24,13 +24,32 @@
     ro.observe(el)
     return () => ro.disconnect()
   })
+
+  // Roving tabindex: only the active tab is in the tab order, arrows/Home/End
+  // move focus and select (automatic activation, as in the tabs pattern).
+  function onkeydown(e: KeyboardEvent) {
+    if (disabled || options.length === 0) return
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+    e.preventDefault()
+    const n = options.length
+    const i = options.findIndex((o) => o.value === value)
+    const next =
+      e.key === 'Home' ? 0
+      : e.key === 'End' ? n - 1
+      : i < 0 ? (e.key === 'ArrowLeft' ? n - 1 : 0)
+      : e.key === 'ArrowLeft' ? (i - 1 + n) % n
+      : (i + 1) % n
+    const o = options[next]
+    els[String(o.value)]?.focus()
+    onchange(o.value)
+  }
 </script>
 
-<div class="seg" class:disabled style="gap: {gap}px" bind:this={nav} role="group" aria-label={label || undefined} aria-disabled={disabled}>
+<div class="seg" class:disabled style="gap: {gap}px" bind:this={nav} role="tablist" tabindex="-1" aria-label={label || undefined} aria-disabled={disabled} onkeydown={onkeydown}>
   {#each options as o (o.value)}
-    <button type="button" class:active={o.value === value} aria-pressed={o.value === value} disabled={disabled} bind:this={els[String(o.value)]} onclick={() => !disabled && onchange(o.value)}>{o.label}</button>
+    <button type="button" role="tab" class:active={o.value === value} aria-selected={o.value === value} tabindex={o.value === value ? 0 : -1} disabled={disabled} bind:this={els[String(o.value)]} onclick={() => !disabled && onchange(o.value)}>{o.label}</button>
   {/each}
-  <span class="bar" class:ready={bar.ready} style="left: {bar.left}px; width: {bar.width}px"></span>
+  <span class="bar" class:ready={bar.ready} aria-hidden="true" style="left: {bar.left}px; width: {bar.width}px"></span>
 </div>
 
 <style>
