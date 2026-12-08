@@ -443,9 +443,9 @@ func (t *tools) breakdown(ctx context.Context, _ *sdk.CallToolRequest, in Breakd
 	}
 	var rows []stats.Row
 	if f := t.filters(in.Filters); len(f) > 0 {
-		rows, err = t.st.Stats.FilteredBreakdown(ctx, s.ID, dim, rng, t.st.Now(), limit, f, t.retention(ctx))
+		rows, err = t.st.Stats.FilteredBreakdown(ctx, s.ID, dim, rng, t.st.Now(), limit, 0, f, t.retention(ctx))
 	} else {
-		rows, err = t.st.Stats.Breakdown(ctx, s.ID, dim, rng, t.st.Now(), limit)
+		rows, err = t.st.Stats.Breakdown(ctx, s.ID, dim, rng, t.st.Now(), limit, 0)
 	}
 	if err != nil {
 		return nil, BreakdownOut{}, err
@@ -702,7 +702,7 @@ func (t *tools) journey(ctx context.Context, _ *sdk.CallToolRequest, in JourneyI
 		return nil, JourneyOut{}, fmt.Errorf("journeys are not configured")
 	}
 	from, to, _ := stats.Window(rng, t.st.Now())
-	res, err := t.st.Journeys.Report(ctx, s.ID, from, to, steps, limit, strings.TrimSpace(in.Start))
+	res, err := t.st.Journeys.Report(ctx, s.ID, from, to, steps, limit, 0, strings.TrimSpace(in.Start))
 	if err != nil {
 		return nil, JourneyOut{}, err
 	}
@@ -739,7 +739,7 @@ func (t *tools) sessions(ctx context.Context, _ *sdk.CallToolRequest, in Session
 		limit = 500
 	}
 	from, to, _ := stats.Window(rng, t.st.Now())
-	rows, err := t.st.Stats.Sessions(ctx, s.ID, from, to, limit)
+	rows, err := t.st.Stats.Sessions(ctx, s.ID, from, to, limit, 0)
 	if err != nil {
 		return nil, SessionsOut{}, err
 	}

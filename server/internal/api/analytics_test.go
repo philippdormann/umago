@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -323,4 +324,130 @@ func TestFunnelsVitalsEventData(t *testing.T) {
 	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"count":1`) || !strings.Contains(rr.Body.String(), `"p75":900`) {
 		t.Fatalf("vitals: %d %s", rr.Code, rr.Body)
 	}
+}
+
+func TestListPagination(t *testing.T) {
+	s := newServer(t, "", "")
+	base := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return base }
+	s.TrustProxy = true
+	h := s.Handler()
+
+	rr := do(t, h, "POST", "/api/v1/sites", map[string]any{"name": "P", "domain": "example.com"}, nil)
+	if rr.Code != 201 {
+		t.Fatalf("create: %d", rr.Code)
+	}
+	var site siteView
+	_ = json.Unmarshal(rr.Body.Bytes(), &site)
+	hit := func(ts time.Time, ip, path, name string, props map[string]any) {
+		s.Now = func() time.Time { return ts }
+		body := map[string]any{"s": site.ID, "u": "https://example.com" + path, "tz": "Europe/London"}
+		if name != "" {
+			body["n"] = name
+			body["x"] = props
+		}
+		if rr := do(t, h, "POST", "/api/v1/collect", body, map[string]string{"User-Agent": chromeMac, "X-Forwarded-For": ip}); rr.Code != 202 {
+			t.Fatalf("collect: %d %s", rr.Code, rr.Body)
+		}
+	}
+	hit(base.Add(0*time.Minute), "1.1.1.1", "/a", "", nil)
+	hit(base.Add(1*time.Minute), "1.1.1.1", "/a", "dl", map[string]any{"fmt": "pdf", "size": 1})
+	hit(base.Add(2*time.Minute), "2.2.2.2", "/b", "", nil)
+	hit(base.Add(3*time.Minute), "2.2.2.2", "/b", "dl", map[string]any{"fmt": "zip"})
+	hit(base.Add(4*time.Minute), "3.3.3.3", "/c", "", nil)
+	hit(base.Add(5*time.Minute), "3.3.3.3", "/c", "dl", map[string]any{"fmt": "pdf"})
+	s.Now = func() time.Time { return base.Add(6 * time.Minute) }
+	if err := s.Writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if rr := do(t, h, "POST", "/api/v1/rollup", nil, nil); rr.Code != 204 {
+		t.Fatalf("rollup: %d", rr.Code)
+	}
+
+	// pageThrough follows next_cursor until a page stops offering one,
+	// collecting pick from every response.
+	pageThrough := func(path string, pick func(map[string]any) []string) []string {
+		var got []string
+		cursor := ""
+		for i := 0; i < 10; i++ {
+			u := path
+			if cursor != "" {
+				u += "&cursor=" + url.QueryEscape(cursor)
+			}
+			rr := do(t, h, "GET", "/api/v1/sites/"+site.ID+u, nil, nil)
+			if rr.Code != 200 {
+				t.Fatalf("%s: %d %s", u, rr.Code, rr.Body)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, pick(body)...)
+			c, _ := body["next_cursor"].(string)
+			if c == "" {
+				return got
+			}
+			if c == cursor {
+				t.Fatalf("%s: cursor did not advance", u)
+			}
+			cursor = c
+		}
+		t.Fatalf("%s: too many pages", path)
+		return nil
+	}
+	field := func(name, key string) func(map[string]any) []string {
+		return func(b map[string]any) []string {
+			var out []string
+			for _, v := range b[name].([]any) {
+				out = append(out, v.(map[string]any)[key].(string))
+			}
+			return out
+		}
+	}
+
+	if got := pageThrough("/breakdown?dim=page&range=24h&limit=1", field("rows", "key")); strings.Join(got, ",") != "/a,/b,/c" {
+		t.Fatalf("breakdown pages: %v", got)
+	}
+	sessions := pageThrough("/sessions?range=24h&limit=2", field("sessions", "visit_id"))
+	if len(sessions) != 3 || sessions[0] == sessions[1] || sessions[1] == sessions[2] || sessions[0] == sessions[2] {
+		t.Fatalf("sessions pages: %v", sessions)
+	}
+	paths := pageThrough("/journeys?range=24h&limit=1", func(b map[string]any) []string {
+		var out []string
+		for _, v := range b["journeys"].(map[string]any)["paths"].([]any) {
+			out = append(out, strings.Join(toStrings(v.(map[string]any)["pages"]), " "))
+		}
+		return out
+	})
+	if len(paths) != 3 {
+		t.Fatalf("journey pages: %v", paths)
+	}
+	if got := pageThrough("/event-data?event=dl&range=24h&limit=1", field("keys", "key")); strings.Join(got, ",") != "fmt,size" {
+		t.Fatalf("event key pages: %v", got)
+	}
+	if got := pageThrough("/event-data?event=dl&key=fmt&range=24h&limit=1", field("values", "value")); strings.Join(got, ",") != "pdf,zip" {
+		t.Fatalf("event value pages: %v", got)
+	}
+
+	for _, u := range []string{
+		"/breakdown?dim=page&range=24h&limit=0",
+		"/breakdown?dim=page&range=24h&limit=501",
+		"/breakdown?dim=page&range=24h&cursor=nope",
+		"/sessions?range=24h&limit=501",
+		"/journeys?range=24h&limit=101",
+		"/event-data?event=dl&range=24h&limit=501",
+	} {
+		if rr := do(t, h, "GET", "/api/v1/sites/"+site.ID+u, nil, nil); rr.Code != 400 {
+			t.Fatalf("%s: %d %s", u, rr.Code, rr.Body)
+		}
+	}
+}
+
+func toStrings(v any) []string {
+	raw, _ := v.([]any)
+	out := make([]string, 0, len(raw))
+	for _, x := range raw {
+		out = append(out, x.(string))
+	}
+	return out
 }

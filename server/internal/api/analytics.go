@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -82,23 +81,22 @@ func (s *Server) siteBreakdown(w http.ResponseWriter, r *http.Request) {
 		rangeError(w)
 		return
 	}
-	limit := 500
-	if v, err := strconv.Atoi(q.Get("limit")); err == nil && v > 0 && v <= 500 {
-		limit = v
+	p, err := parsePage(q, maxPageSize, maxPageSize)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid", err.Error())
+		return
 	}
 	var rows []stats.Row
 	if filters := stats.ParseFilters(q); len(filters) > 0 {
-		rows, err = s.Stats.FilteredBreakdownCustom(r.Context(), st.ID, dim, from, to, limit, filters)
-	} else if rng == "custom" {
-		rows, err = s.Stats.BreakdownCustom(r.Context(), st.ID, dim, from, to, limit)
+		rows, err = s.Stats.FilteredBreakdownCustom(r.Context(), st.ID, dim, from, to, p.limit, p.offset, filters)
 	} else {
-		rows, err = s.Stats.BreakdownCustom(r.Context(), st.ID, dim, from, to, limit)
+		rows, err = s.Stats.BreakdownCustom(r.Context(), st.ID, dim, from, to, p.limit, p.offset)
 	}
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"dim": dim, "range": rng, "rows": rows})
+	writeJSON(w, http.StatusOK, p.addNext(map[string]any{"dim": dim, "range": rng, "rows": rows}, len(rows)))
 }
 
 // eventData lists property keys (or top values for ?key=) of a custom event.
@@ -125,21 +123,27 @@ func (s *Server) eventData(w http.ResponseWriter, r *http.Request) {
 	if floor.After(from) {
 		from, truncated = floor, true
 	}
+	p, err := parsePage(q, 100, maxPageSize)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
 	if key := q.Get("key"); key != "" {
-		vals, total, err := s.Stats.EventValues(r.Context(), st.ID, event, key, from, to, 100)
+		vals, total, err := s.Stats.EventValues(r.Context(), st.ID, event, key, from, to, p.limit, p.offset)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"event": event, "key": key, "range": rng, "values": vals, "grand_total": total, "truncated": truncated})
+		body := map[string]any{"event": event, "key": key, "range": rng, "values": vals, "grand_total": total, "truncated": truncated}
+		writeJSON(w, http.StatusOK, p.addNext(body, len(vals)))
 		return
 	}
-	keys, err := s.Stats.EventKeys(r.Context(), st.ID, event, from, to)
+	keys, err := s.Stats.EventKeys(r.Context(), st.ID, event, from, to, p.limit, p.offset)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"event": event, "range": rng, "keys": keys, "truncated": truncated})
+	writeJSON(w, http.StatusOK, p.addNext(map[string]any{"event": event, "range": rng, "keys": keys, "truncated": truncated}, len(keys)))
 }
 
 // vitals reports Web Vitals percentiles.
@@ -179,16 +183,17 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 	if floor.After(from) {
 		from, truncated = floor, true
 	}
-	limit := 100
-	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 && v <= 500 {
-		limit = v
+	p, err := parsePage(r.URL.Query(), 100, maxPageSize)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid", err.Error())
+		return
 	}
-	rows, err := s.Stats.Sessions(r.Context(), st.ID, from, to, limit)
+	rows, err := s.Stats.Sessions(r.Context(), st.ID, from, to, p.limit, p.offset)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"range": rng, "sessions": rows, "truncated": truncated})
+	writeJSON(w, http.StatusOK, p.addNext(map[string]any{"range": rng, "sessions": rows, "truncated": truncated}, len(rows)))
 }
 
 // resetSite deletes a site's events and rollups but keeps the site itself.

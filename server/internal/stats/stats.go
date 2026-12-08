@@ -278,7 +278,7 @@ func (s *Store) summary(ctx context.Context, siteID, rng string, from, to time.T
 		return out, err
 	}
 	for _, dim := range Dims {
-		rows, err := s.breakdown(ctx, siteID, dim, from, to, top)
+		rows, err := s.breakdown(ctx, siteID, dim, from, to, top, 0)
 		if err != nil {
 			return out, err
 		}
@@ -314,7 +314,7 @@ func (s *Store) Compare(ctx context.Context, siteID string, sum *Summary, now ti
 	sum.PreviousSeries = series
 	sum.PreviousBreakdowns = map[string][]Row{}
 	for _, dim := range Dims {
-		rows, err := s.breakdown(ctx, siteID, dim, pfrom, pto, top)
+		rows, err := s.breakdown(ctx, siteID, dim, pfrom, pto, top, 0)
 		if err != nil {
 			return err
 		}
@@ -432,11 +432,12 @@ func (s *Store) series(ctx context.Context, siteID string, from, to time.Time, b
 	return out, nil
 }
 
-// breakdown sums a dimension over whole days covering [from, to).
-func (s *Store) breakdown(ctx context.Context, siteID, dim string, from, to time.Time, top int) ([]Row, error) {
+// breakdown sums a dimension over whole days covering [from, to), best
+// first, skipping the first offset rows.
+func (s *Store) breakdown(ctx context.Context, siteID, dim string, from, to time.Time, top, offset int) ([]Row, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT key, SUM(pageviews), SUM(visitors) FROM daily_stats
-		WHERE site_id = ? AND dim = ? AND day >= ? AND day <= ? GROUP BY key ORDER BY SUM(pageviews) DESC, key ASC LIMIT ?`,
-		siteID, dim, from.Format("2006-01-02"), to.Add(-time.Second).Format("2006-01-02"), top)
+		WHERE site_id = ? AND dim = ? AND day >= ? AND day <= ? GROUP BY key ORDER BY SUM(pageviews) DESC, key ASC LIMIT ? OFFSET ?`,
+		siteID, dim, from.Format("2006-01-02"), to.Add(-time.Second).Format("2006-01-02"), top, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -452,15 +453,15 @@ func (s *Store) breakdown(ctx context.Context, siteID, dim string, from, to time
 	return out, rows.Err()
 }
 
-// Breakdown returns every key for one dimension over a range, best first.
-func (s *Store) Breakdown(ctx context.Context, siteID, dim, rng string, now time.Time, limit int) ([]Row, error) {
+// Breakdown returns one page of a dimension over a range, best first.
+func (s *Store) Breakdown(ctx context.Context, siteID, dim, rng string, now time.Time, limit, offset int) ([]Row, error) {
 	from, to, _ := Window(rng, now)
-	return s.BreakdownCustom(ctx, siteID, dim, from, to, limit)
+	return s.BreakdownCustom(ctx, siteID, dim, from, to, limit, offset)
 }
 
 // BreakdownCustom is Breakdown for an explicit window.
-func (s *Store) BreakdownCustom(ctx context.Context, siteID, dim string, from, to time.Time, limit int) ([]Row, error) {
-	return s.breakdown(ctx, siteID, dim, from, to, limit)
+func (s *Store) BreakdownCustom(ctx context.Context, siteID, dim string, from, to time.Time, limit, offset int) ([]Row, error) {
+	return s.breakdown(ctx, siteID, dim, from, to, limit, offset)
 }
 
 // Dims are the breakdown dimensions the dashboard can ask for: the full
