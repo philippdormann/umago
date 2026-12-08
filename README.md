@@ -14,7 +14,7 @@
 
 A tiny, self-hosted web analytics service: visitors, page views, top pages, referrers, countries, devices and simple custom events. Not a product analytics platform.
 
-One Go binary, one database (SQLite by default, Postgres if you prefer), one Docker container. Sites add a cookieless snippet of about 1 KB. No sessions, funnels, cohorts, heatmaps or replay. No third-party services at runtime: favicons are fetched by Umago itself, the world map ships its own outlines, and brand icons are bundled.
+One Go binary, one database (SQLite by default, Postgres if you prefer), one Docker container. Sites add a cookieless snippet of about 1 KB. Sessions, funnels, journeys and web vitals are built in; there are no cohorts, heatmaps or session replay. No third-party services at runtime: favicons are fetched by Umago itself, the world map ships its own outlines, and brand icons are bundled.
 
 </p>
 
