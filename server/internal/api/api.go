@@ -440,7 +440,7 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 	}
 	ua := enrich.ParseUA(r.UserAgent(), in.Width)
 	if ua.Bot {
-		s.Log.Debug("collect.dropped", "reason", "bot user agent", "ua", r.UserAgent())
+		s.Log.Debug("collect.dropped", "reason", "bot user agent")
 		return
 	}
 	now := s.Now()
@@ -540,6 +540,23 @@ func (s *Server) clientIP(r *http.Request) string {
 	return host
 }
 
+// redactIP masks an address down to its network before it reaches a log:
+// /24 for IPv4 and /48 for IPv6, so a single visitor can never be identified.
+func redactIP(remote string) string {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	if ip == nil {
+		return "unknown"
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return net.IPv4(v4[0], v4[1], v4[2], 0).String() + "/24"
+	}
+	return ip.Mask(net.CIDRMask(48, 128)).String() + "/48"
+}
+
 // ---- auth ----
 
 func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
@@ -565,7 +582,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	tok, need2FA, ok := s.Admin.StartLogin(r.Context(), in.Username, in.Password)
 	if !ok {
 		time.Sleep(400 * time.Millisecond)
-		s.Log.Warn("auth.login_failed", "remote", r.RemoteAddr)
+		s.Log.Warn("auth.login_failed", "remote", redactIP(r.RemoteAddr))
 		writeError(w, http.StatusUnauthorized, "bad_credentials", "wrong username or password")
 		return
 	}

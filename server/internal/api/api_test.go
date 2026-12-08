@@ -257,3 +257,19 @@ func TestVisitorHashIsDayScoped(t *testing.T) {
 		t.Fatal("hash length")
 	}
 }
+
+func TestRedactIP(t *testing.T) {
+	cases := map[string]string{
+		"203.0.113.9:1234":      "203.0.113.0/24",
+		"203.0.113.9":           "203.0.113.0/24",
+		"[2001:db8:1:2:3::9]:4": "2001:db8:1::/48",
+		"2001:db8:1:2:3::9":     "2001:db8:1::/48",
+		"not-an-ip":             "unknown",
+		"":                      "unknown",
+	}
+	for in, want := range cases {
+		if got := redactIP(in); got != want {
+			t.Errorf("redactIP(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
