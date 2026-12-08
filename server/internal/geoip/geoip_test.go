@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -213,6 +214,37 @@ func TestRefreshDBIP(t *testing.T) {
 	c, _ := s.Config(ctx)
 	if c.SyncError == "" {
 		t.Fatal("sync error must be recorded")
+	}
+}
+
+func TestRefreshContextCanceled(t *testing.T) {
+	s := newStore(t)
+	started := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	s.DownloadBaseDBIP = srv.URL
+	ctx := context.Background()
+	if _, err := s.Apply(ctx, Patch{Mode: strp(ModeCity), Source: strp(SourceDBIP)}); err != nil {
+		t.Fatal(err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- s.Refresh(cctx) }()
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("want context.Canceled, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresh did not stop after the context was canceled")
 	}
 }
 

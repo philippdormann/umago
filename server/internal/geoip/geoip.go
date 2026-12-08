@@ -53,6 +53,11 @@ const (
 // rowID is the single row in the geoip table.
 const rowID = "geoip"
 
+// downloadTimeout bounds a single GeoIP download request. The files are a few
+// dozen MB, so a stalled or unreachable host must not hold the request (and
+// its goroutine) for minutes; the caller's context still cancels sooner.
+const downloadTimeout = 10 * time.Second
+
 // ErrInvalid wraps validation failures.
 var ErrInvalid = errors.New("invalid geoip setting")
 
@@ -116,7 +121,7 @@ func New(db *database.DB, log *slog.Logger) *Store {
 		db: db, log: log,
 		DownloadBaseDBIP:    "https://download.db-ip.com",
 		DownloadBaseMaxMind: "https://download.maxmind.com",
-		HTTP:                &http.Client{Timeout: 5 * time.Minute},
+		HTTP:                &http.Client{Timeout: downloadTimeout},
 		now:                 time.Now,
 	}
 }
@@ -517,6 +522,11 @@ func (s *Store) downloadDBIP(ctx context.Context, which string) ([]byte, string,
 	}
 	var last error
 	for _, m := range []time.Time{s.now().UTC(), s.now().UTC().AddDate(0, -1, 0), s.now().UTC().AddDate(0, -2, 0)} {
+		// A canceled or expired context means every further attempt would
+		// fail too; stop instead of burning through the fallback months.
+		if err := ctx.Err(); err != nil {
+			return nil, "", time.Time{}, fmt.Errorf("db-ip download failed: %w", err)
+		}
 		u := fmt.Sprintf("%s/free/%s-%s.mmdb.gz", s.DownloadBaseDBIP, name, m.Format("2006-01"))
 		data, err := s.get(ctx, u, nil)
 		if err != nil {
