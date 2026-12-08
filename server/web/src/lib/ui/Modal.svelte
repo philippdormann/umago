@@ -5,10 +5,42 @@
   import * as Dialog from '$lib/components/ui/dialog/index.js'
 
   let { title, subtitle = '', onclose, children }: { title: string; subtitle?: string; onclose: () => void; children: Snippet } = $props()
+
+  let content = $state<HTMLElement | null>(null)
+  let restoreFocusTo: HTMLElement | null = null
+
+  const focusableSelector =
+    'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+  function focusFirst() {
+    const target = content?.querySelector<HTMLElement>(focusableSelector) ?? content
+    target?.focus()
+  }
+
+  function handleOpenAutoFocus() {
+    // Focus the first focusable element in the body. If the content has none
+    // (or it is hidden), the dialog primitive's own focus handling takes over.
+    const active = document.activeElement
+    restoreFocusTo = active instanceof HTMLElement && active !== document.body ? active : null
+    focusFirst()
+  }
+
+  function handleCloseAutoFocus(event: Event) {
+    // Return focus to whatever opened the modal instead of letting the
+    // browser fall back to <body>.
+    event.preventDefault()
+    if (restoreFocusTo?.isConnected) restoreFocusTo.focus()
+    restoreFocusTo = null
+  }
 </script>
 
 <Dialog.Root open onOpenChange={(o) => !o && onclose()}>
-  <Dialog.Content class="max-w-[560px] gap-0 p-0 sm:max-w-[560px]">
+  <Dialog.Content
+    bind:ref={content}
+    onOpenAutoFocus={handleOpenAutoFocus}
+    onCloseAutoFocus={handleCloseAutoFocus}
+    class="max-w-[560px] gap-0 p-0 sm:max-w-[560px]"
+  >
     <Dialog.Header class="flex-row items-start justify-between gap-4 p-5 pb-3 text-left">
       <div>
         <Dialog.Title class="text-sm font-bold">{title}</Dialog.Title>
