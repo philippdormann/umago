@@ -17,6 +17,10 @@ type Config struct {
 	// DatabasePath is ignored.
 	DatabaseURL string
 	LogLevel    string
+	// TrustProxy reads the client IP from X-Forwarded-For / X-Real-IP,
+	// which Traefik and most reverse proxies set. Turn it off when the
+	// server is reachable directly, or clients could spoof their IP.
+	TrustProxy bool
 
 	// Days of raw events to keep. Rollups are kept forever; raw rows only
 	// feed today's and yesterday's rebuild, so two days is the floor.
@@ -71,6 +75,7 @@ func Load() (Config, error) {
 		DatabasePath:  env("UMAGO_DATABASE_PATH", "/data/umago.db"),
 		DatabaseURL:   strings.TrimSpace(env("UMAGO_DATABASE_URL", "")),
 		LogLevel:      env("UMAGO_LOG_LEVEL", "info"),
+		TrustProxy:    true,
 		RetentionDays: 7,
 		AdminUser:     env("UMAGO_ADMIN_USER", ""),
 		AdminPassword: env("UMAGO_ADMIN_PASSWORD", ""),
@@ -95,6 +100,11 @@ func Load() (Config, error) {
 		c.RetentionDays = d
 		c.RetentionDaysSet = true
 	}
+	trustProxy, err := envBool("UMAGO_TRUST_PROXY", true)
+	if err != nil {
+		return c, err
+	}
+	c.TrustProxy = trustProxy
 	if (c.AdminUser == "") != (c.AdminPassword == "") {
 		return c, fmt.Errorf("UMAGO_ADMIN_USER and UMAGO_ADMIN_PASSWORD must be set together")
 	}
@@ -143,6 +153,19 @@ func env(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// envBool parses a boolean environment variable; unset or empty keeps def.
+func envBool(key string, def bool) (bool, error) {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def, fmt.Errorf("%s must be true or false, got %q", key, v)
+	}
+	return b, nil
 }
 
 // ParseScriptNames parses a comma-separated UMAGO_SCRIPT_NAMES value into

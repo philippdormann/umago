@@ -284,6 +284,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_DATABASE_URL` | | Postgres DSN, e.g. `postgres://user:pass@host:5432/umago?sslmode=disable`. When set, Postgres is used instead of SQLite |
 | `UMAGO_RETENTION_DAYS` | `7` | Days of raw events to keep, minimum 2. When set it pins the value; leave unset to manage it from Settings. Rollups are kept forever |
 | `UMAGO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. JSON logs on stdout |
+| `UMAGO_TRUST_PROXY` | `true` | Read the client IP from `X-Forwarded-For` / `X-Real-IP`. Keep it on behind a reverse proxy; set `false` when the server is reachable directly, otherwise clients can spoof their IP |
 | `UMAGO_ADMIN_USER` | | Dashboard username; set together with the password |
 | `UMAGO_ADMIN_PASSWORD` | | 8+ characters. Unset = no login |
 | `UMAGO_SECURE_COOKIES` | | Forces the session cookie's `Secure` flag (`true`/`false`). Unset = Secure only over HTTPS (TLS or `X-Forwarded-Proto`) |
@@ -296,7 +297,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_GEOIP_SOURCE` | `dbip` | Pins the vendor to `dbip` or `maxmind`; overrides Settings |
 | `UMAGO_MAXMIND_LICENSE_KEY` | | GeoLite2 license key; wins over the stored key |
 
-Umago reads the client IP from `X-Forwarded-For` (or `X-Real-IP`), which Traefik and most proxies set. The IP is only ever hashed.
+Umago reads the client IP from `X-Forwarded-For` (or `X-Real-IP`), which Traefik and most proxies set, unless `UMAGO_TRUST_PROXY=false`. The IP is only ever hashed.
 
 ## Google search terms
 
