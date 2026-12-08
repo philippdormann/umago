@@ -72,6 +72,32 @@ func Run(ctx context.Context, db *database.DB, log *slog.Logger, now time.Time) 
 	return nil
 }
 
+// Prune deletes hourly, daily and visit rollups older than days. Raw events
+// are pruned separately; this bounds the aggregates that outlive them.
+func Prune(ctx context.Context, db *database.DB, days int, now time.Time) (int64, error) {
+	if days <= 0 {
+		return 0, nil
+	}
+	cutoff := now.UTC().AddDate(0, 0, -days).Format("2006-01-02")
+	var total int64
+	for _, q := range []struct {
+		sql string
+		arg string
+	}{
+		{`DELETE FROM hourly_stats WHERE hour < ?`, cutoff + "T00"},
+		{`DELETE FROM daily_stats WHERE day < ?`, cutoff},
+		{`DELETE FROM visit_stats WHERE day < ?`, cutoff},
+	} {
+		res, err := db.ExecContext(ctx, q.sql, q.arg)
+		if err != nil {
+			return total, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
+	}
+	return total, nil
+}
+
 // Day rebuilds one site's rollups for the UTC day starting at day.
 func Day(ctx context.Context, db *database.DB, siteID string, day time.Time) error {
 	day = day.UTC().Truncate(24 * time.Hour)

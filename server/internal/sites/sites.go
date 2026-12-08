@@ -341,6 +341,14 @@ func (s *Store) Reorder(ctx context.Context, idList []string) error {
 	return nil
 }
 
+// siteTables are every table keyed by site_id. Delete clears all of them so a
+// removed site leaves no events, rollups, connections, links or shares behind.
+var siteTables = []string{
+	"event_data", "events", "visits", "hourly_stats", "daily_stats", "visit_stats",
+	"google_connections", "search_terms", "polar_connections", "polar_orders",
+	"links", "funnels", "shares",
+}
+
 // Delete removes a site and all of its data.
 func (s *Store) Delete(ctx context.Context, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -355,10 +363,8 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	for _, q := range []string{`DELETE FROM events WHERE site_id = ?`, `DELETE FROM hourly_stats WHERE site_id = ?`, `DELETE FROM daily_stats WHERE site_id = ?`,
-		`DELETE FROM google_connections WHERE site_id = ?`, `DELETE FROM search_terms WHERE site_id = ?`,
-		`DELETE FROM polar_connections WHERE site_id = ?`, `DELETE FROM polar_orders WHERE site_id = ?`} {
-		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+	for _, table := range siteTables {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE site_id = ?`, id); err != nil {
 			return err
 		}
 	}

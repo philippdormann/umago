@@ -132,6 +132,7 @@ export interface GeneralSettings {
   mcp_enabled: boolean
   retention_days: number
   retention_from_env: boolean
+  rollup_retention_days: number
 }
 
 export interface Token {

@@ -179,15 +179,20 @@ func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *si
 		}
 	}
 	prune := func() {
-		days := cfg.RetentionDays
+		days, rollupDays := cfg.RetentionDays, settings.DefaultRollupRetentionDays
 		if g, err := st.General(ctx, cfg.RetentionDays, cfg.RetentionDaysSet); err == nil {
-			days = g.RetentionDays
+			days, rollupDays = g.RetentionDays, g.RollupRetentionDays
 		}
 		n, err := events.Prune(ctx, db, days, time.Now())
 		if err != nil && ctx.Err() == nil {
 			log.Error("prune.failed", "error", err.Error())
 		} else if n > 0 {
 			log.Info("prune.completed", "deleted", n)
+		}
+		if n, err := rollup.Prune(ctx, db, rollupDays, time.Now()); err != nil && ctx.Err() == nil {
+			log.Error("rollup.prune.failed", "error", err.Error())
+		} else if n > 0 {
+			log.Info("rollup.pruned", "deleted", n)
 		}
 		_ = auth.NewSessionStore(db).Prune(ctx, time.Now())
 		if n, err := fetcher.Prune(ctx); err != nil {
