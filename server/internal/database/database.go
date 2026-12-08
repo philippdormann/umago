@@ -205,6 +205,18 @@ func (tx *Tx) PrepareContext(ctx context.Context, q string) (*sql.Stmt, error) {
 	return tx.Tx.PrepareContext(ctx, Rebind(q, tx.dialect))
 }
 
+// Pool sizes. SQLite in WAL mode serves readers concurrently with its
+// single writer, so a small pool keeps dashboard queries from queueing
+// behind ingest; Postgres gets a modest pool for one self-hosted instance.
+const (
+	sqliteMaxOpenConns   = 4
+	sqliteMaxIdleConns   = 4
+	postgresMaxOpenConns = 10
+	postgresMaxIdleConns = 10
+	postgresMaxLifetime  = 30 * time.Minute
+	postgresMaxIdleTime  = 5 * time.Minute
+)
+
 // OpenSQLite opens (creating if needed) the SQLite database at path,
 // enables WAL mode and foreign keys, and applies pending migrations.
 func OpenSQLite(path string) (*DB, error) {
@@ -213,7 +225,10 @@ func OpenSQLite(path string) (*DB, error) {
 			return nil, fmt.Errorf("create database directory: %w", err)
 		}
 	}
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
+	// _txlock=immediate takes the write lock at BEGIN, so pooled writers
+	// queue on busy_timeout instead of failing with SQLITE_BUSY when a
+	// deferred transaction tries to upgrade a read lock.
+	dsn := path + "?_txlock=immediate&_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
 	if path == ":memory:" {
 		dsn = "file::memory:?cache=shared&_pragma=foreign_keys(ON)"
 	}
@@ -221,9 +236,16 @@ func OpenSQLite(path string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// SQLite handles one writer at a time; a single connection avoids
-	// SQLITE_BUSY churn and keeps the in-memory test database coherent.
-	conn.SetMaxOpenConns(1)
+	if path == ":memory:" {
+		// Shared-cache in-memory databases live as long as one connection is
+		// open and use table locks that ignore busy_timeout, so keep exactly one.
+		conn.SetMaxOpenConns(1)
+		conn.SetMaxIdleConns(1)
+	} else {
+		conn.SetMaxOpenConns(sqliteMaxOpenConns)
+		conn.SetMaxIdleConns(sqliteMaxIdleConns)
+		conn.SetConnMaxLifetime(0) // No server-side expiry to outlive.
+	}
 	db := &DB{DB: conn, Dialect: SQLite}
 	if err := db.Ping(); err != nil {
 		db.Close()
@@ -247,9 +269,10 @@ func OpenPostgres(url string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn.SetMaxOpenConns(10)
-	conn.SetMaxIdleConns(5)
-	conn.SetConnMaxLifetime(30 * time.Minute)
+	conn.SetMaxOpenConns(postgresMaxOpenConns)
+	conn.SetMaxIdleConns(postgresMaxIdleConns)
+	conn.SetConnMaxLifetime(postgresMaxLifetime)
+	conn.SetConnMaxIdleTime(postgresMaxIdleTime)
 	db := &DB{DB: conn, Dialect: Postgres}
 	if err := db.Ping(); err != nil {
 		db.Close()
