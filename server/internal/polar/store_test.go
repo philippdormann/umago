@@ -21,7 +21,7 @@ func testBox(t *testing.T) *secret.Box {
 
 func testDB(t *testing.T) *database.DB {
 	t.Helper()
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
