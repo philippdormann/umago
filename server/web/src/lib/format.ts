@@ -7,7 +7,6 @@ export function fmtNum(n: number): string {
   return n.toLocaleString('en')
 }
 
-/** Percentage change as "+8%" / "-3%"; "" when there is no baseline. */
 /** Minor units (cents, pence) in a currency, compact for large sums. */
 export function fmtMoney(minor: number, currency: string): string {
   const code = (currency || 'usd').toUpperCase()
@@ -24,6 +23,7 @@ export function fmtMoney(minor: number, currency: string): string {
   }
 }
 
+/** Percentage change as "+8%" / "-3%"; "" when there is no baseline. */
 export function fmtDelta(now: number, prev: number): string {
   if (prev === 0) return now > 0 ? 'new' : ''
   const d = Math.round(((now - prev) / prev) * 100)
