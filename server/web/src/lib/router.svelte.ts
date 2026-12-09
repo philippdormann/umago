@@ -1,7 +1,7 @@
 // Minimal history-based router. The Go server serves index.html for any
 // unknown path, so deep links work.
 
-export interface Route {
+interface Route {
   name: 'sites' | 'site' | 'settings' | 'share' | 'notfound'
   params: Record<string, string>
 }
@@ -50,5 +50,3 @@ export function link(e: MouseEvent) {
   e.preventDefault()
   router.navigate(href)
 }
-
-export { parse as parseRoute }

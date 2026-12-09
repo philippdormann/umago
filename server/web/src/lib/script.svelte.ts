@@ -7,10 +7,6 @@ let name = $state('umago.js')
 let loaded = false
 let inflight: Promise<string> | null = null
 
-export function scriptName(): string {
-  return name
-}
-
 function valid(v: string): boolean {
   return !!v && v.endsWith('.js') && !v.includes('/') && !v.includes('\\')
 }

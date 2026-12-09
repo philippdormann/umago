@@ -2,7 +2,7 @@
   // 18–22px circular icon with an inset hairline ring: a site or referrer
   // favicon served by Umago itself, or the "direct" arrow glyph. Hidden when
   // the icon fails to load, leaving a blank circle so rows stay aligned.
-  let { src = '', direct = false, size = 18, placeholder = true }: { src?: string; direct?: boolean; size?: number; placeholder?: boolean } = $props()
+  let { src = '', direct = false, size = 18 }: { src?: string; direct?: boolean; size?: number } = $props()
   let failed = $state(false)
   $effect(() => {
     src
@@ -16,7 +16,7 @@
   </span>
 {:else if src && !failed}
   <img class="ring" {src} alt="" width={size} height={size} loading="lazy" onerror={() => (failed = true)} />
-{:else if placeholder}
+{:else}
   <span class="ring blank" style="width: {size}px; height: {size}px"></span>
 {/if}
 

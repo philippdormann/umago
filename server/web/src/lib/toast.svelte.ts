@@ -1,7 +1,7 @@
 // Toasts: fire-and-forget error/info banners.
 // Usage: `pushToast('Could not load data.')`
 // A single <ToastHost /> in App.svelte renders them.
-export interface Toast {
+interface Toast {
   id: number
   message: string
 }

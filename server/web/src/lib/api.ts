@@ -19,7 +19,7 @@ export interface Row {
   visitors: number
 }
 
-export interface Totals {
+interface Totals {
   pageviews: number
   visitors: number
   visits?: number
@@ -156,7 +156,7 @@ export interface Live {
   total_30m: number
 }
 
-export interface SiteCard {
+interface SiteCard {
   visitors: number
   previous: number
   pageviews: number
@@ -263,7 +263,7 @@ export interface Token {
   last_used_at?: string
 }
 
-export interface GoogleConnection {
+interface GoogleConnection {
   site_id: string
   property: string
   email: string
@@ -288,7 +288,7 @@ export interface SearchTerm {
   position: number
 }
 
-export interface PolarConnection {
+interface PolarConnection {
   site_id: string
   server: string
   product_ids: string
@@ -305,18 +305,18 @@ export interface PolarStatus {
   orders: number
 }
 
-export interface RevenuePoint {
+interface RevenuePoint {
   t: string
   revenue: number // minor units
   orders: number
 }
 
-export interface RevenueTotals {
+interface RevenueTotals {
   revenue: number
   orders: number
 }
 
-export interface RevenueRow {
+interface RevenueRow {
   key: string
   revenue: number
   orders: number
@@ -347,7 +347,7 @@ export interface Funnel {
   updated_at: string
 }
 
-export interface FunnelStepResult {
+interface FunnelStepResult {
   step: FunnelStep
   visitors: number
   rate: number
@@ -360,18 +360,18 @@ export interface FunnelResult {
   conversion: number
 }
 
-export interface JourneyPath {
+interface JourneyPath {
   pages: string[]
   visits: number
   rate: number
 }
 
-export interface JourneyStepPage {
+interface JourneyStepPage {
   page: string
   visits: number
 }
 
-export interface JourneyTransition {
+interface JourneyTransition {
   step: number
   from: string
   to: string
@@ -559,7 +559,7 @@ export const IMPORT_FORMATS: { id: ImportFormat; label: string }[] = [
   { id: 'goatcounter', label: 'GoatCounter' },
 ]
 
-export interface ImportPreviewRow {
+interface ImportPreviewRow {
   at: string
   kind: string
   name: string
@@ -604,7 +604,7 @@ export interface ImportJob {
   finished_at: string
 }
 
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,

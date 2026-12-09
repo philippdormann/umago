@@ -59,7 +59,6 @@ export function fmtAvgDur(totalSecs: number, visits: number): string {
 
 const short = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' })
 const hour = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' })
-const dayHour = new Intl.DateTimeFormat('en', { weekday: 'short', hour: 'numeric' })
 const longDay = new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric' })
 
 /** Label for a series point given the bucket size and range. */
@@ -68,20 +67,6 @@ export function fmtPoint(iso: string, bucket: 'minute' | 'hour' | 'day', range: 
   if (bucket === 'day') return longDay.format(d)
   if (bucket === 'minute' || range === '24h' || range === '90m') return hour.format(d)
   return `${short.format(d)} ${hour.format(d)}`
-}
-
-export const fmtDay = (iso: string) => short.format(new Date(iso))
-export const fmtDayHour = (iso: string) => dayHour.format(new Date(iso))
-
-export const RANGE_LABEL: Record<string, string> = { '90m': '90m', '24h': '24h', '48h': '48h', '7d': '7d', '30d': '30d', '90d': '90d', '180d': '180d' }
-export const RANGE_START: Record<string, string> = {
-  '90m': '90 minutes ago',
-  '24h': '24 hours ago',
-  '48h': '48 hours ago',
-  '7d': '7 days ago',
-  '30d': '30 days ago',
-  '90d': '90 days ago',
-  '180d': '180 days ago',
 }
 
 type CountryRow = [string, number, number]

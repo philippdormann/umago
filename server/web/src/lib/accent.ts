@@ -38,7 +38,7 @@ function readable(
   return out
 }
 
-export const DEFAULT_ACCENT = '#7C83E8'
+const DEFAULT_ACCENT = '#7C83E8'
 export const SWATCHES = [
   { name: 'Periwinkle', hex: '#7C83E8' },
   { name: 'Mint', hex: '#5FBF9F' },
@@ -55,7 +55,7 @@ export function isHex(v: string): boolean {
 }
 
 /** Apply an accent hex to :root. Invalid input restores the default. */
-export function applyAccent(hex: string) {
+function applyAccent(hex: string) {
   if (!isHex(hex)) hex = DEFAULT_ACCENT
   const root = document.documentElement.style
   const c = hexToRgb(hex)
@@ -72,12 +72,6 @@ export function applyAccent(hex: string) {
   root.setProperty('--up-accent-tint', rgbToHex(dark ? mix(c, darkBg, 0.72) : mix(c, white, 0.78)))
   root.setProperty('--up-operational', rgbToHex(dark ? mix(c, darkBg, 0.55) : mix(c, white, 0.6)))
   root.setProperty('--up-operational-strong', rgbToHex(dark ? mix(c, white, 0.15) : readable(mix(c, white, 0.2), bg, ink)))
-}
-
-/** Remove overrides so the stylesheet's defaults apply again. */
-export function clearAccent() {
-  const root = document.documentElement.style
-  for (const k of ['--up-accent', '--up-accent-hover', '--up-accent-line', '--up-accent-tint', '--up-operational', '--up-operational-strong']) root.removeProperty(k)
 }
 
 // Two layers: the account-wide accent, and the per-site colour that replaces
@@ -100,11 +94,6 @@ export function setBaseAccent(hex: string) {
 export function setAccentOverride(hex: string) {
   override = isHex(hex) ? hex : ''
   render()
-}
-
-/** The accent in force right now, override first. */
-export function currentAccent(): string {
-  return override || base
 }
 
 /** Re-derive the tint family, e.g. after the light/dark theme flips. */
