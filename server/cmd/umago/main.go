@@ -146,6 +146,7 @@ func run() error {
 		Users: accounts, Keys: users.NewKeyStore(db), RetentionDays: cfg.RetentionDays, RetentionFromEnv: cfg.RetentionDaysSet, StartedAt: time.Now(), DatabasePath: cfg.DatabasePath, Google: google, Polar: polarSvc,
 		Notifications: notifier,
 		ScriptNames:   cfg.ScriptNames,
+		PropsOptions:  propsOptions(cfg),
 	}
 	// Enrichment (user-agent parsing, bot dropping, GeoIP) runs in the
 	// writer's flush loop, off the ingest path. It must be hooked up before
@@ -322,6 +323,13 @@ func searchConsoleSync(ctx context.Context, google *searchconsole.Service) {
 			google.SyncStale(ctx, 20*time.Hour)
 		}
 	}
+}
+
+// propsOptions carries the operator's configured props limits into the
+// ingest and import paths. Zero values keep the events package defaults
+// (see events.PropsOptions).
+func propsOptions(cfg config.Config) events.PropsOptions {
+	return events.PropsOptions{MaxBytes: cfg.PropsMaxBytes, AllowedKeys: cfg.PropsAllowedKeys}
 }
 
 func newLogger(level string) *slog.Logger {
