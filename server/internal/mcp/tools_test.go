@@ -18,7 +18,7 @@ import (
 
 func TestNewTools(t *testing.T) {
 	ctx := context.Background()
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestNewTools(t *testing.T) {
 
 func TestAnnotationsTool(t *testing.T) {
 	ctx := context.Background()
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

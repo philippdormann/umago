@@ -58,7 +58,7 @@ func fixture(t *testing.T) []byte {
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,17 +13,18 @@ import (
 
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/netguard"
 )
 
 func TestAllowed(t *testing.T) {
 	blocked := []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.5", "169.254.169.254", "0.0.0.0", "::1", "fe80::1", "fc00::1", "100.64.0.1"}
 	for _, s := range blocked {
-		if Allowed(net.ParseIP(s)) {
+		if netguard.Allowed(net.ParseIP(s)) {
 			t.Errorf("%s should be blocked", s)
 		}
 	}
 	for _, s := range []string{"93.184.216.34", "1.1.1.1", "2606:4700:4700::1111"} {
-		if !Allowed(net.ParseIP(s)) {
+		if !netguard.Allowed(net.ParseIP(s)) {
 			t.Errorf("%s should be allowed", s)
 		}
 	}
@@ -69,7 +70,7 @@ func reply(r *http.Request, status int, ctype, body string) *http.Response {
 
 func newFetcher(t *testing.T, rt http.RoundTripper) (*Fetcher, *database.DB) {
 	t.Helper()
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

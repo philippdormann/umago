@@ -182,21 +182,6 @@ func (tx *Tx) QueryRowContext(ctx context.Context, q string, args ...any) *sql.R
 	return tx.Tx.QueryRowContext(ctx, Rebind(q, tx.dialect), args...)
 }
 
-// Exec runs q with args, rebinding placeholders for Postgres.
-func (tx *Tx) Exec(q string, args ...any) (sql.Result, error) {
-	return tx.Tx.Exec(Rebind(q, tx.dialect), args...)
-}
-
-// Query runs q with args, rebinding placeholders for Postgres.
-func (tx *Tx) Query(q string, args ...any) (*sql.Rows, error) {
-	return tx.Tx.Query(Rebind(q, tx.dialect), args...)
-}
-
-// QueryRow runs q with args, rebinding placeholders for Postgres.
-func (tx *Tx) QueryRow(q string, args ...any) *sql.Row {
-	return tx.Tx.QueryRow(Rebind(q, tx.dialect), args...)
-}
-
 // PrepareContext prepares q, rebinding placeholders for Postgres.
 func (tx *Tx) PrepareContext(ctx context.Context, q string) (*sql.Stmt, error) {
 	return tx.Tx.PrepareContext(ctx, Rebind(q, tx.dialect))
@@ -254,9 +239,6 @@ func OpenSQLite(path string) (*DB, error) {
 	}
 	return db, nil
 }
-
-// Open is OpenSQLite, kept for existing callers (notably tests).
-func Open(path string) (*DB, error) { return OpenSQLite(path) }
 
 // OpenPostgres connects to Postgres (e.g.
 // postgres://user:pass@host:5432/umago?sslmode=disable) and applies

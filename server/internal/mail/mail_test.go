@@ -34,7 +34,7 @@ func (f *fakeSender) Send(_ context.Context, to []string, subject, html, text st
 
 func newTestStore(t *testing.T, loc *time.Location, sender Sender) *Store {
 	t.Helper()
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

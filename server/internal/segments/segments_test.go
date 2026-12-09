@@ -10,7 +10,7 @@ import (
 )
 
 func TestSegmentCRUD(t *testing.T) {
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestSegmentCRUD(t *testing.T) {
 }
 
 func TestSegmentValidation(t *testing.T) {
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

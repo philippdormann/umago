@@ -47,7 +47,7 @@ func TestValidRange(t *testing.T) {
 }
 
 func TestAllSites(t *testing.T) {
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestAllSites(t *testing.T) {
 }
 
 func TestActivity(t *testing.T) {
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestActivity(t *testing.T) {
 }
 
 func TestSessionsEntryExit(t *testing.T) {
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

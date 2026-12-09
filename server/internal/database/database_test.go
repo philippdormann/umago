@@ -26,7 +26,7 @@ func TestOpenSQLiteFileEnablesWALAndPool(t *testing.T) {
 }
 
 func TestOpenSQLiteMemoryUsesSingleConn(t *testing.T) {
-	db, err := Open(":memory:")
+	db, err := OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -81,7 +81,7 @@ func TestParseConditionsBackwardCompat(t *testing.T) {
 }
 
 func TestSegmentedSummaryOperators(t *testing.T) {
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

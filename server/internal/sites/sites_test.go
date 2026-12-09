@@ -42,7 +42,7 @@ func TestNormaliseDomain(t *testing.T) {
 // TestDeleteClearsEverySiteTable makes sure a deleted site leaves nothing
 // behind in any table keyed by site_id, and that other sites are untouched.
 func TestDeleteClearsEverySiteTable(t *testing.T) {
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

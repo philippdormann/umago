@@ -68,7 +68,7 @@ func TestCompareWindowsWithFixedClock(t *testing.T) {
 
 func TestMinuteSeriesAndCompareOverlay(t *testing.T) {
 	ctx := context.Background()
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,13 +55,6 @@ func (c *Client) Orders(ctx context.Context, server, token string, productIDs []
 	}
 }
 
-// Order fetches one order by id.
-func (c *Client) Order(ctx context.Context, server, token, id string) (RawOrder, error) {
-	var o RawOrder
-	err := c.get(ctx, token, strings.TrimRight(server, "/")+"/v1/orders/"+url.PathEscape(id), &o)
-	return o, err
-}
-
 // Check verifies a token can read orders.
 func (c *Client) Check(ctx context.Context, server, token string) error {
 	var body struct{}

@@ -12,7 +12,6 @@ import (
 	"github.com/philippdormann/umago/server/internal/ids"
 	"github.com/philippdormann/umago/server/internal/netguard"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -39,9 +38,6 @@ type Fetcher struct {
 func New(db *database.DB) *Fetcher {
 	return &Fetcher{db: db, now: time.Now, client: netguard.Client(timeout)}
 }
-
-// Allowed is exported for tests and for checking a host before fetching.
-func Allowed(ip net.IP) bool { return netguard.Allowed(ip) }
 
 var linkRe = regexp.MustCompile(`(?is)<link\b[^>]*>`)
 var attrRe = regexp.MustCompile(`(?is)([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)

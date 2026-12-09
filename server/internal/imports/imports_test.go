@@ -43,7 +43,7 @@ func fixture(format Format) []byte {
 
 func newTestService(t *testing.T) (*Service, sites.Site, *database.DB) {
 	t.Helper()
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

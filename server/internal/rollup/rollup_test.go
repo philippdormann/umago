@@ -9,7 +9,7 @@ import (
 )
 
 func TestPruneDropsOldRollups(t *testing.T) {
-	db, err := database.Open(":memory:")
+	db, err := database.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
