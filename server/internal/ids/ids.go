@@ -3,7 +3,9 @@ package ids
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/hex"
 	"time"
 )
 
@@ -21,6 +23,14 @@ func Random(n int) string {
 		panic("ids: crypto/rand failed: " + err.Error())
 	}
 	return enc.EncodeToString(b)
+}
+
+// Hash returns the hex SHA-256 of s. It lives here, in a leaf package, so
+// packages that auth depends on (users) can share it without an import cycle;
+// auth.Hash delegates to it.
+func Hash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 // TimeLayout is a fixed-width UTC timestamp layout. Fixed width keeps

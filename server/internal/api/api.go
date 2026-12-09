@@ -941,6 +941,25 @@ func siteRange(param string, st sites.Site) string {
 	return stats.DefaultRange
 }
 
+// rangeLimit parses the range and limit query parameters shared by the
+// per-site range views: the range resolves through siteRange and must be a
+// supported non-custom range, and limit falls back to defLimit unless the
+// client sends one in 1..500. An invalid range is written as a 400 and ok
+// is false.
+func rangeLimit(w http.ResponseWriter, r *http.Request, st sites.Site, defLimit int) (rng string, limit int, ok bool) {
+	q := r.URL.Query()
+	rng = siteRange(q.Get("range"), st)
+	if !stats.ValidRange(rng) || rng == "custom" {
+		writeError(w, http.StatusBadRequest, "invalid", "range must be one of "+strings.Join(stats.Ranges, ", "))
+		return "", 0, false
+	}
+	limit = defLimit
+	if v, err := strconv.Atoi(q.Get("limit")); err == nil && v > 0 && v <= 500 {
+		limit = v
+	}
+	return rng, limit, true
+}
+
 func (s *Server) siteLive(w http.ResponseWriter, r *http.Request) {
 	st, err := s.Sites.Get(r.Context(), r.PathValue("id"))
 	if err != nil {

@@ -5,9 +5,7 @@ package auth
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"net/http"
 	"strings"
 	"sync"
@@ -338,10 +336,7 @@ func isHTTPS(r *http.Request) bool {
 }
 
 // Hash returns the hex SHA-256 of s.
-func Hash(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
+func Hash(s string) string { return ids.Hash(s) }
 
 // Equal compares two hashes in constant time.
 func Equal(a, b string) bool {

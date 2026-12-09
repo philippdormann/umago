@@ -146,6 +146,19 @@ func normRange(r string) (string, error) {
 	return "", fmt.Errorf("range must be one of %s", strings.Join(stats.Ranges, ", "))
 }
 
+// clampLimit applies a tool's limit default and ceiling: a non-positive
+// limit becomes def, a limit above max becomes max. A max of 0 means no
+// ceiling here (journey's store owns its cap).
+func clampLimit(limit, def, max int) int {
+	if limit <= 0 {
+		return def
+	}
+	if max > 0 && limit > max {
+		return max
+	}
+	return limit
+}
+
 // ---- analysis ----
 
 // Signals are the computed summaries attached to every stats answer.
@@ -458,13 +471,7 @@ func (t *tools) breakdown(ctx context.Context, _ *sdk.CallToolRequest, in Breakd
 	if !stats.ValidDim(dim) {
 		return nil, BreakdownOut{}, fmt.Errorf("dim must be one of %s", strings.Join(stats.Dims, ", "))
 	}
-	limit := in.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > 500 {
-		limit = 500
-	}
+	limit := clampLimit(in.Limit, 100, 500)
 	conditions, err := t.conditions(in.Filters, in.Conditions)
 	if err != nil {
 		return nil, BreakdownOut{}, err
@@ -506,13 +513,7 @@ func (t *tools) searchTerms(ctx context.Context, _ *sdk.CallToolRequest, in Sear
 	if err != nil {
 		return nil, SearchTermsOut{}, err
 	}
-	limit := in.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > 500 {
-		limit = 500
-	}
+	limit := clampLimit(in.Limit, 100, 500)
 	out := SearchTermsOut{Site: s.Name, Range: rng, Rows: []searchconsole.Term{}}
 	if t.st.Search == nil {
 		return nil, out, nil
@@ -567,13 +568,7 @@ func (t *tools) revenue(ctx context.Context, _ *sdk.CallToolRequest, in RevenueI
 	if err != nil {
 		return nil, RevenueOut{}, err
 	}
-	limit := in.Limit
-	if limit <= 0 {
-		limit = 10
-	}
-	if limit > 100 {
-		limit = 100
-	}
+	limit := clampLimit(in.Limit, 10, 100)
 	out := RevenueOut{Site: s.Name, Range: rng, Series: []polar.Point{}, Breakdowns: map[string][]polar.Row{}}
 	if t.st.Revenue == nil {
 		return nil, out, nil
@@ -748,10 +743,7 @@ func (t *tools) journey(ctx context.Context, _ *sdk.CallToolRequest, in JourneyI
 	if steps == 0 {
 		steps = 4
 	}
-	limit := in.Limit
-	if limit == 0 {
-		limit = 20
-	}
+	limit := clampLimit(in.Limit, 20, 0)
 	if t.st.Journeys == nil {
 		return nil, JourneyOut{}, fmt.Errorf("journeys are not configured")
 	}
@@ -785,13 +777,7 @@ func (t *tools) sessions(ctx context.Context, _ *sdk.CallToolRequest, in Session
 	if err != nil {
 		return nil, SessionsOut{}, err
 	}
-	limit := in.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > 500 {
-		limit = 500
-	}
+	limit := clampLimit(in.Limit, 100, 500)
 	from, to, _ := stats.Window(rng, t.st.Now())
 	rows, err := t.st.Stats.Sessions(ctx, s.ID, from, to, limit, 0)
 	if err != nil {
@@ -889,13 +875,7 @@ func (t *tools) annotations(ctx context.Context, _ *sdk.CallToolRequest, in Anno
 	if err != nil {
 		return nil, AnnotationsOut{}, err
 	}
-	limit := in.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > 500 {
-		limit = 500
-	}
+	limit := clampLimit(in.Limit, 100, 500)
 	from, to, _ := stats.Window(rng, t.st.Now())
 	if in.From != "" || in.To != "" {
 		f, t2, _, ok := stats.ParseCustom(map[string]string{"from": in.From, "to": in.To})

@@ -3,13 +3,13 @@ package polar
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/philippdormann/umago/server/internal/httpjson"
 )
 
 // Client talks to the Polar API with an organisation access token.
@@ -68,19 +68,7 @@ func (c *Client) get(ctx context.Context, token, endpoint string, out any) error
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
-	res, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
-	if err != nil {
-		return err
-	}
-	if res.StatusCode/100 != 2 {
-		return fmt.Errorf("polar returned %d: %s", res.StatusCode, polarError(body))
-	}
-	return json.Unmarshal(body, out)
+	return httpjson.Do(c.HTTP, req, out, "polar", polarError)
 }
 
 func polarError(body []byte) string {
@@ -96,11 +84,7 @@ func polarError(body []byte) string {
 			return d
 		}
 	}
-	s := strings.TrimSpace(string(body))
-	if len(s) > 300 {
-		s = s[:300]
-	}
-	return s
+	return httpjson.TrimError(body)
 }
 
 // ---- field access on raw orders ----

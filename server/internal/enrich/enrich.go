@@ -20,6 +20,17 @@ func Country(h http.Header, tz string) string {
 	return ""
 }
 
+// CountryCode normalises raw to an upper-case two-letter country code, or
+// "" when raw is not exactly two ASCII letters. Callers that must tell an
+// empty value from an invalid one check for empty input first.
+func CountryCode(raw string) string {
+	cc := strings.ToUpper(strings.TrimSpace(raw))
+	if len(cc) != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z' {
+		return ""
+	}
+	return cc
+}
+
 // HeaderCountry returns the proxy/CDN country header ("CF-IPCountry",
 // "X-Vercel-IP-Country", "X-Country-Code", "X-Geo-Country",
 // "CloudFront-Viewer-Country"), or "" when absent. Callers use it to decide

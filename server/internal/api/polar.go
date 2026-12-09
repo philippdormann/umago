@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/philippdormann/umago/server/internal/polar"
@@ -149,15 +148,9 @@ func (s *Server) siteRevenue(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	q := r.URL.Query()
-	rng := siteRange(q.Get("range"), st)
-	if !stats.ValidRange(rng) || rng == "custom" {
-		writeError(w, http.StatusBadRequest, "invalid", "range must be one of "+strings.Join(stats.Ranges, ", "))
+	rng, limit, ok := rangeLimit(w, r, st, 10)
+	if !ok {
 		return
-	}
-	limit := 10
-	if v, err := strconv.Atoi(q.Get("limit")); err == nil && v > 0 && v <= 500 {
-		limit = v
 	}
 	if _, err := s.Polar.Store.Get(r.Context(), st.ID); err != nil {
 		s.fail(w, err)

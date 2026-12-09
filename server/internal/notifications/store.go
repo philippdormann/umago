@@ -14,11 +14,11 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/philippdormann/umago/server/internal/database"
+	"github.com/philippdormann/umago/server/internal/events"
 	"github.com/philippdormann/umago/server/internal/ids"
 	"github.com/philippdormann/umago/server/internal/netguard"
 	"github.com/philippdormann/umago/server/internal/secret"
@@ -304,7 +304,7 @@ func (s *Store) normalise(in Input, existing *Rule) (Rule, error) {
 		if len(k) > maxPropKey {
 			return r, fmt.Errorf("%w: property key must be %d characters or fewer", ErrInvalid, maxPropKey)
 		}
-		s := scalar(v)
+		s := events.Scalar(v)
 		if len(s) > maxPropValue {
 			return r, fmt.Errorf("%w: property value must be %d characters or fewer", ErrInvalid, maxPropValue)
 		}
@@ -352,29 +352,6 @@ func (s *Store) targetAllowed(raw string) bool {
 		}
 	}
 	return true
-}
-
-// scalar turns a filter or event property into the string stored in
-// event_data, so numeric and boolean properties match their labels.
-func scalar(v any) string {
-	switch t := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return t
-	case bool:
-		return strconv.FormatBool(t)
-	case float64:
-		return strconv.FormatFloat(t, 'f', -1, 64)
-	case json.Number:
-		return t.String()
-	default:
-		b, err := json.Marshal(t)
-		if err != nil {
-			return ""
-		}
-		return string(b)
-	}
 }
 
 // Create validates and stores a new rule for siteID.

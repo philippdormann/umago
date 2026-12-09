@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/philippdormann/umago/server/internal/database"
+	"github.com/philippdormann/umago/server/internal/enrich"
 	"github.com/philippdormann/umago/server/internal/ids"
 	"github.com/philippdormann/umago/server/internal/stats"
 )
@@ -146,14 +147,13 @@ func validRange(r string) (string, error) {
 }
 
 func validCountry(cc string) (string, error) {
-	cc = strings.ToUpper(strings.TrimSpace(cc))
-	if cc == "" {
+	if strings.TrimSpace(cc) == "" {
 		return "", nil
 	}
-	if len(cc) != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z' {
-		return "", fmt.Errorf("%w: home_country must be a two-letter country code", ErrInvalid)
+	if code := enrich.CountryCode(cc); code != "" {
+		return code, nil
 	}
-	return cc, nil
+	return "", fmt.Errorf("%w: home_country must be a two-letter country code", ErrInvalid)
 }
 
 // Create inserts a site.

@@ -5,12 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/philippdormann/umago/server/internal/httpjson"
 )
 
 // Scope grants read-only Search Console access; openid+email identify the
@@ -204,22 +204,7 @@ func (c *Client) get(ctx context.Context, token, endpoint string, out any) error
 }
 
 func (c *Client) do(req *http.Request, out any) error {
-	res, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
-	if err != nil {
-		return err
-	}
-	if res.StatusCode/100 != 2 {
-		return fmt.Errorf("google returned %d: %s", res.StatusCode, googleError(body))
-	}
-	if out == nil {
-		return nil
-	}
-	return json.Unmarshal(body, out)
+	return httpjson.Do(c.HTTP, req, out, "google", googleError)
 }
 
 // googleError pulls the readable part out of Google's error envelopes.
@@ -241,11 +226,7 @@ func googleError(body []byte) string {
 			}
 		}
 	}
-	s := strings.TrimSpace(string(body))
-	if len(s) > 300 {
-		s = s[:300]
-	}
-	return s
+	return httpjson.TrimError(body)
 }
 
 // emailFromIDToken reads the email claim from an ID token. The token came

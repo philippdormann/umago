@@ -9,6 +9,7 @@ import (
 
 	"github.com/philippdormann/umago/server/internal/enrich"
 	"github.com/philippdormann/umago/server/internal/events"
+	"github.com/philippdormann/umago/server/internal/ids"
 	"github.com/philippdormann/umago/server/internal/sites"
 )
 
@@ -17,12 +18,6 @@ import (
 func hash16(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:8])
-}
-
-// hashKey is the full, collision-resistant event dedupe key.
-func hashKey(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
 }
 
 // mapped holds the per-row fields shared by every expanded event.
@@ -78,16 +73,6 @@ func normaliseRef(raw string) string {
 		return ""
 	}
 	return "https://" + host
-}
-
-// validCountry keeps only a two-letter code; longer names would skew the
-// country dimension.
-func validCountry(raw string) string {
-	cc := strings.ToUpper(strings.TrimSpace(raw))
-	if len(cc) != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z' {
-		return ""
-	}
-	return cc
 }
 
 // mapRow turns one parsed row into the fields shared by its expanded events.
@@ -205,7 +190,7 @@ func mapRow(site sites.Site, r rawRow, salt string, opt events.PropsOptions) (ma
 	m := mapped{
 		event: events.Event{
 			SiteID: site.ID, At: r.At, Kind: kind, Name: name, Path: path, Hostname: host,
-			RefHost: refHost, Country: validCountry(r.CountryRaw), Region: capString(r.RegionRaw, 100),
+			RefHost: refHost, Country: enrich.CountryCode(r.CountryRaw), Region: capString(r.RegionRaw, 100),
 			Device: device, Browser: browser, OS: os,
 			UTMSrc: src, UTMMed: med, UTMCamp: camp, UTMCont: cont, UTMTerm: term,
 			Gclid: ads.Gclid, Fbclid: ads.Fbclid, Msclkid: ads.Msclkid, Ttclid: ads.Ttclid,
@@ -229,7 +214,7 @@ func buildEvent(m mapped, siteID string, format Format, rowIndex, i int, salt st
 	if i > 0 && m.visitors > 1 {
 		e.Visitor = events.VisitorHash(salt, siteID, m.seed+"|visitor:"+strconv.Itoa(i%m.visitors), m.ua)
 	}
-	e.ImportKey = hashKey(strings.Join([]string{
+	e.ImportKey = ids.Hash(strings.Join([]string{
 		siteID, string(format), strconv.Itoa(rowIndex), strconv.Itoa(i),
 		e.At.Format("2006-01-02T15:04:05.000000000Z"), e.Kind, e.Name, e.Path, e.Visitor, e.RefHost,
 	}, "|"))

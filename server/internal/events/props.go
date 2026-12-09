@@ -77,6 +77,32 @@ func FlattenProps(v map[string]any) []FlatProp {
 	return out
 }
 
+// Scalar renders a JSON value as the label string used for event
+// properties: strings pass through untrimmed (stored labels keep their
+// spacing), numbers and bools use their plain form, everything else is
+// JSON-encoded, and nil or unencodable values render empty. Callers that
+// need trimmed fields trim the result themselves.
+func Scalar(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case bool:
+		return strconv.FormatBool(t)
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	case json.Number:
+		return t.String()
+	default:
+		b, err := json.Marshal(t)
+		if err != nil {
+			return ""
+		}
+		return string(b)
+	}
+}
+
 func propValue(key string, v any, depth int) []prop {
 	switch t := v.(type) {
 	case nil:

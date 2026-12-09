@@ -2,8 +2,6 @@ package users
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 	"sync"
@@ -47,11 +45,6 @@ func NewKeyStore(db *database.DB) *KeyStore {
 	return &KeyStore{db: db, touched: map[string]time.Time{}}
 }
 
-func hashKey(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
-}
-
 // Create mints a key and returns it with the raw secret.
 func (s *KeyStore) Create(ctx context.Context, name, scopes string) (APIKey, string, error) {
 	name = strings.TrimSpace(name)
@@ -67,7 +60,7 @@ func (s *KeyStore) Create(ctx context.Context, name, scopes string) (APIKey, str
 	raw := KeyPrefix + ids.Random(20)
 	k := APIKey{ID: ids.New("key"), Name: name, Prefix: raw[:len(KeyPrefix)+6], Scopes: scopes, CreatedAt: ids.Now()}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO api_keys (id, name, key_hash, prefix, scopes, created_at) VALUES (?,?,?,?,?,?)`,
-		k.ID, k.Name, hashKey(raw), k.Prefix, k.Scopes, k.CreatedAt)
+		k.ID, k.Name, ids.Hash(raw), k.Prefix, k.Scopes, k.CreatedAt)
 	if err != nil {
 		return APIKey{}, "", err
 	}
@@ -116,7 +109,7 @@ func (s *KeyStore) Rotate(ctx context.Context, id string) (APIKey, string, error
 	raw := KeyPrefix + ids.Random(20)
 	k.Prefix = raw[:len(KeyPrefix)+6]
 	k.RotatedAt = ids.Now()
-	if _, err := s.db.ExecContext(ctx, `UPDATE api_keys SET key_hash = ?, prefix = ?, rotated_at = ? WHERE id = ?`, hashKey(raw), k.Prefix, k.RotatedAt, id); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE api_keys SET key_hash = ?, prefix = ?, rotated_at = ? WHERE id = ?`, ids.Hash(raw), k.Prefix, k.RotatedAt, id); err != nil {
 		return APIKey{}, "", err
 	}
 	return k, raw, nil
@@ -128,7 +121,7 @@ func (s *KeyStore) Authenticate(ctx context.Context, raw string) (APIKey, bool) 
 	if !strings.HasPrefix(raw, KeyPrefix) {
 		return k, false
 	}
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, prefix, scopes, expires_at, created_at, last_used_at, rotated_at FROM api_keys WHERE key_hash = ?`, hashKey(raw)).
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, prefix, scopes, expires_at, created_at, last_used_at, rotated_at FROM api_keys WHERE key_hash = ?`, ids.Hash(raw)).
 		Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.ExpiresAt, &k.CreatedAt, &k.LastUsedAt, &k.RotatedAt)
 	if err != nil {
 		return APIKey{}, false

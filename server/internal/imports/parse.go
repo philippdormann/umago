@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/philippdormann/umago/server/internal/events"
 )
 
 // Bounds for one upload and one job. Uploads are copied to a temporary file
@@ -177,28 +179,6 @@ func normaliseFields(keys, values []string) map[string]string {
 	return out
 }
 
-// scalar renders a JSON value as the string the mapper expects.
-func scalar(v any) string {
-	switch t := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return strings.TrimSpace(t)
-	case bool:
-		return strconv.FormatBool(t)
-	case float64:
-		return strconv.FormatFloat(t, 'f', -1, 64)
-	case json.Number:
-		return t.String()
-	default:
-		b, err := json.Marshal(t)
-		if err != nil {
-			return ""
-		}
-		return string(b)
-	}
-}
-
 // jsonFields flattens one JSON object to canonical fields. Keys are sorted
 // so two equivalent rows always pick the same value when several aliases
 // (e.g. session_id and distinct_id) feed one field; that keeps dedupe keys
@@ -211,7 +191,7 @@ func jsonFields(m map[string]any) map[string]string {
 	sort.Strings(keys)
 	values := make([]string, 0, len(keys))
 	for _, k := range keys {
-		values = append(values, scalar(m[k]))
+		values = append(values, events.Scalar(m[k]))
 	}
 	return normaliseFields(keys, values)
 }
@@ -523,7 +503,7 @@ func walkObject(dec *json.Decoder, format Format, fn func(rawRow) error) error {
 			}
 			continue
 		}
-		setField(base, canonicalField(key), scalar(valueTok))
+		setField(base, canonicalField(key), strings.TrimSpace(events.Scalar(valueTok)))
 	}
 	if _, err := dec.Token(); err != nil { // closing brace
 		return err

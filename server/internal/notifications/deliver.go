@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/events"
 	"github.com/philippdormann/umago/server/internal/netguard"
 )
 
@@ -251,7 +252,7 @@ func propsMatch(filters string, props map[string]any) bool {
 	}
 	flat := flatten(props, 0)
 	for k, v := range want {
-		if flat[k] != scalar(v) {
+		if flat[k] != events.Scalar(v) {
 			return false
 		}
 	}
@@ -267,7 +268,7 @@ func flatten(props map[string]any, depth int) map[string]string {
 			}
 			continue
 		}
-		out[k] = scalar(v)
+		out[k] = events.Scalar(v)
 	}
 	return out
 }
