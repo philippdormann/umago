@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -31,7 +30,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oschwald/geoip2-golang"
+	"github.com/oschwald/maxminddb-golang/v2"
 
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
@@ -110,7 +109,7 @@ type Store struct {
 	HTTP                *http.Client
 
 	mu     sync.RWMutex
-	reader *geoip2.Reader
+	reader *maxminddb.Reader
 	tmp    string // spilled blob, removed on replace
 	now    func() time.Time
 }
@@ -313,16 +312,46 @@ func (s *Store) openFile(path string) error {
 	if fi.Size() > 300<<20 {
 		return fmt.Errorf("%w: file is larger than 300 MB", ErrInvalid)
 	}
-	rd, err := geoip2.Open(path)
+	rd, err := openReader(path)
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", filepath.Base(path), err)
 	}
 	s.setReader(rd)
-	s.log.Info("geoip.loaded", "edition", rd.Metadata().DatabaseType, "path", path)
+	s.log.Info("geoip.loaded", "edition", rd.Metadata.DatabaseType, "path", path)
 	return nil
 }
 
-func (s *Store) setReader(rd *geoip2.Reader) {
+// openReader opens an MMDB file, rejecting database types the previous
+// geoip2-golang reader rejected at Open. Keeping the same gate means
+// loading and validation accept exactly the same files as before the
+// maxminddb v2 migration; known types that cannot serve country/city
+// lookups still load but never resolve (see Lookup).
+func openReader(path string) (*maxminddb.Reader, error) {
+	rd, err := maxminddb.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	switch rd.Metadata.DatabaseType {
+	case "GeoIP2-Anonymous-IP",
+		"DBIP-ASN-Lite (compat=GeoLite2-ASN)", "GeoLite2-ASN",
+		"DBIP-City-Lite", "DBIP-Country-Lite", "DBIP-Country",
+		"DBIP-Location (compat=City)",
+		"GeoLite2-City", "GeoIP-City-Redacted-US", "GeoIP2-City",
+		"GeoIP2-City-Africa", "GeoIP2-City-Asia-Pacific", "GeoIP2-City-Europe",
+		"GeoIP2-City-North-America", "GeoIP2-City-South-America", "GeoIP2-Precision-City",
+		"GeoLite2-Country", "GeoIP2-Country",
+		"GeoIP2-Connection-Type",
+		"GeoIP2-Domain",
+		"DBIP-ISP (compat=Enterprise)", "DBIP-Location-ISP (compat=Enterprise)",
+		"GeoIP-Enterprise-Redacted-US", "GeoIP2-Enterprise",
+		"GeoIP2-ISP", "GeoIP2-Precision-ISP":
+		return rd, nil
+	}
+	rd.Close()
+	return nil, fmt.Errorf("unsupported database type %q", rd.Metadata.DatabaseType)
+}
+
+func (s *Store) setReader(rd *maxminddb.Reader) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reader = rd
@@ -346,10 +375,13 @@ func (s *Store) Lookup(ctx context.Context, ipStr string) (country, city string,
 	if rd == nil {
 		return "", "", false
 	}
-	addr := net.ParseIP(ip.String())
+	// Unmap matches the old net.ParseIP conversion, which turned
+	// IPv4-mapped IPv6 addresses into plain IPv4 before lookup.
+	addr := ip.Unmap()
 	if mode == ModeCity {
-		if rec, err := rd.City(addr); err == nil {
-			country = strings.ToUpper(strings.TrimSpace(rec.Country.IsoCode))
+		var rec geoRecord
+		if err := rd.Lookup(addr).Decode(&rec); err == nil {
+			country = strings.ToUpper(strings.TrimSpace(rec.Country.ISOCode))
 			city = cityName(rec.City.Names)
 			if country != "" {
 				return country, city, true
@@ -358,15 +390,25 @@ func (s *Store) Lookup(ctx context.Context, ipStr string) (country, city string,
 		// A country-edition file (or a gap in a city file): fall through
 		// to the country lookup rather than giving up.
 	}
-	rec, err := rd.Country(addr)
-	if err != nil {
+	var rec geoRecord
+	if err := rd.Lookup(addr).Decode(&rec); err != nil {
 		return "", "", false
 	}
-	country = strings.ToUpper(strings.TrimSpace(rec.Country.IsoCode))
+	country = strings.ToUpper(strings.TrimSpace(rec.Country.ISOCode))
 	if len(country) != 2 {
 		return "", "", false
 	}
 	return country, "", true
+}
+
+// geoRecord is the part of a City/Country record lookups use.
+type geoRecord struct {
+	Country struct {
+		ISOCode string `maxminddb:"iso_code"`
+	} `maxminddb:"country"`
+	City struct {
+		Names map[string]string `maxminddb:"names"`
+	} `maxminddb:"city"`
 }
 
 // cityName prefers English, then any available name.
@@ -398,12 +440,12 @@ func Validate(data []byte) (string, error) {
 		return "", err
 	}
 	f.Close()
-	rd, err := geoip2.Open(tmp)
+	rd, err := openReader(tmp)
 	if err != nil {
 		return "", fmt.Errorf("%w: not a valid .mmdb file", ErrInvalid)
 	}
 	defer rd.Close()
-	t := rd.Metadata().DatabaseType
+	t := rd.Metadata.DatabaseType
 	if !strings.Contains(strings.ToLower(t), "city") && !strings.Contains(strings.ToLower(t), "country") {
 		return "", fmt.Errorf("%w: database type %q is neither city nor country", ErrInvalid, t)
 	}
