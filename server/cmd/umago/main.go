@@ -147,6 +147,10 @@ func run() error {
 		Notifications: notifier,
 		ScriptNames:   cfg.ScriptNames,
 	}
+	// Enrichment (user-agent parsing, bot dropping, GeoIP) runs in the
+	// writer's flush loop, off the ingest path. It must be hooked up before
+	// writer.Start below, which reads Enrich without synchronization.
+	writer.Enrich = srv.EnrichBatch
 	importsSvc := imports.New(db, st, log)
 	importsSvc.PropsOptions = srv.PropsOptions
 	srv.Imports = importsSvc
