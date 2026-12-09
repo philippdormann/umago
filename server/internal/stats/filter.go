@@ -152,9 +152,6 @@ func NormalizeOp(op string) string {
 	return ""
 }
 
-// ValidOp reports whether op is one of the four supported operators.
-func ValidOp(op string) bool { return NormalizeOp(op) != "" }
-
 // Normalize trims, deduplicates and bounds a condition list so it is safe to
 // turn into SQL and to store as JSON. Stored segments go through it on write.
 func (c Conditions) Normalize() Conditions { return c.normalize() }
@@ -268,11 +265,6 @@ func (c Conditions) matching(siteID string, from, to time.Time) (string, []any) 
 	return "WITH matched AS (" + strings.Join(parts, " INTERSECT ") + ")", args
 }
 
-// matching keeps the original helper available for callers on the flat map.
-func (f Filters) matching(siteID string, from, to time.Time) (string, []any) {
-	return f.Conditions().matching(siteID, from, to)
-}
-
 // filteredEvents is the page-view rows of matching visitors.
 const filteredEvents = ` FROM events e JOIN matched m ON substr(e.ts, 1, 10) = m.d AND e.visitor = m.v
 	WHERE e.site_id = ? AND e.ts >= ? AND e.ts < ? AND e.kind = 'pageview'`
@@ -288,17 +280,6 @@ func (s *Store) SegmentedSummary(ctx context.Context, siteID, rng string, now ti
 // SegmentedSummaryCustom is SegmentedSummary for an explicit window.
 func (s *Store) SegmentedSummaryCustom(ctx context.Context, siteID, rng string, from, to time.Time, bucket string, now time.Time, top int, c Conditions, retentionDays int) (Summary, error) {
 	return s.segmentedSummary(ctx, siteID, rng, from, to, bucket, now, top, c, retentionDays)
-}
-
-// FilteredSummary is the flat-filter form of SegmentedSummary, kept so
-// dashboard links and existing MCP clients keep working unchanged.
-func (s *Store) FilteredSummary(ctx context.Context, siteID, rng string, now time.Time, top int, f Filters, retentionDays int) (Summary, error) {
-	return s.SegmentedSummary(ctx, siteID, rng, now, top, f.Conditions(), retentionDays)
-}
-
-// FilteredSummaryCustom is FilteredSummary for an explicit window.
-func (s *Store) FilteredSummaryCustom(ctx context.Context, siteID, rng string, from, to time.Time, bucket string, now time.Time, top int, f Filters, retentionDays int) (Summary, error) {
-	return s.SegmentedSummaryCustom(ctx, siteID, rng, from, to, bucket, now, top, f.Conditions(), retentionDays)
 }
 
 func (s *Store) segmentedSummary(ctx context.Context, siteID, rng string, from, to time.Time, bucket string, now time.Time, top int, c Conditions, retentionDays int) (Summary, error) {
@@ -345,16 +326,6 @@ func (s *Store) SegmentedBreakdown(ctx context.Context, siteID, dim, rng string,
 // SegmentedBreakdownCustom is SegmentedBreakdown for an explicit window.
 func (s *Store) SegmentedBreakdownCustom(ctx context.Context, siteID, dim string, from, to time.Time, limit, offset int, c Conditions) ([]Row, error) {
 	return s.segmentedBreakdown(ctx, siteID, dim, from, to, limit, offset, c)
-}
-
-// FilteredBreakdown is the flat-filter form of SegmentedBreakdown.
-func (s *Store) FilteredBreakdown(ctx context.Context, siteID, dim, rng string, now time.Time, limit, offset int, f Filters, retentionDays int) ([]Row, error) {
-	return s.SegmentedBreakdown(ctx, siteID, dim, rng, now, limit, offset, f.Conditions(), retentionDays)
-}
-
-// FilteredBreakdownCustom is FilteredBreakdown for an explicit window.
-func (s *Store) FilteredBreakdownCustom(ctx context.Context, siteID, dim string, from, to time.Time, limit, offset int, f Filters) ([]Row, error) {
-	return s.SegmentedBreakdownCustom(ctx, siteID, dim, from, to, limit, offset, f.Conditions())
 }
 
 func (s *Store) segmentedTotals(ctx context.Context, siteID string, from, to time.Time, c Conditions) (Totals, error) {

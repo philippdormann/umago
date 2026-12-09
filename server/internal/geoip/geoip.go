@@ -328,17 +328,6 @@ func (s *Store) setReader(rd *geoip2.Reader) {
 	s.reader = rd
 }
 
-// Enabled reports whether lookups should run at all.
-func (s *Store) Enabled(ctx context.Context) bool {
-	return s.effectiveMode(ctx) != ModeOff && s.hasReader()
-}
-
-func (s *Store) hasReader() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.reader != nil
-}
-
 // Lookup resolves an IP string to ISO country code and city name. The second
 // return is "" unless the mode is city and the database knows a city.
 // ok is false when disabled, unparsable, private, or unknown.

@@ -40,9 +40,6 @@ type Job struct {
 	FinishedAt      string `json:"finished_at"`
 }
 
-// progress is how often a running job writes its counters back to the DB.
-const progressEvery = 200
-
 type jobStore struct{ db *database.DB }
 
 const jobCols = `id, site_id, format, filename, fingerprint, status, rows_total, rows_processed, events_inserted, events_duplicate, rows_skipped, error, created_at, updated_at, finished_at`

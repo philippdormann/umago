@@ -2,7 +2,6 @@ package stats
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -128,21 +127,4 @@ func (s *Store) CompareOverlay(ctx context.Context, siteID string, sum *Summary,
 		sum.PreviousBreakdowns[dim] = rows
 	}
 	return nil
-}
-
-// Compare fills the overlay for the original compare=prev mode.
-func (s *Store) Compare(ctx context.Context, siteID string, sum *Summary, now time.Time, top int) error {
-	from, err := time.Parse(time.RFC3339, sum.From)
-	if err != nil {
-		return fmt.Errorf("compare window: %w", err)
-	}
-	to, err := time.Parse(time.RFC3339, sum.To)
-	if err != nil {
-		return fmt.Errorf("compare window: %w", err)
-	}
-	cmp, ok := CompareWindow(ComparePrev, from, to, nil)
-	if !ok {
-		return fmt.Errorf("compare window: invalid range")
-	}
-	return s.CompareOverlay(ctx, siteID, sum, cmp, top)
 }

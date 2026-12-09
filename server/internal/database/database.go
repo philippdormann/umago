@@ -49,9 +49,6 @@ type DB struct {
 	Dialect Dialect
 }
 
-// Wrap attaches a dialect to an existing connection (e.g. in tests).
-func Wrap(db *sql.DB, d Dialect) *DB { return &DB{DB: db, Dialect: d} }
-
 // Rebind rewrites `?` placeholders to $1, $2, ... for Postgres and leaves
 // the query untouched for SQLite. Placeholders inside string literals,
 // quoted identifiers and comments are left alone.

@@ -112,12 +112,6 @@ func (s *Store) Bootstrap(ctx context.Context, username, password string) error 
 	return err
 }
 
-// Count returns the number of users.
-func (s *Store) Count(ctx context.Context) (int, error) {
-	var n int
-	return n, s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
-}
-
 // Create adds a user.
 func (s *Store) Create(ctx context.Context, username, password, role string) (User, error) {
 	username = strings.TrimSpace(username)

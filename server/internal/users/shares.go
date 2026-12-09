@@ -149,11 +149,6 @@ func (sh *Share) setPassword(password string) error {
 	return nil
 }
 
-// GetShare returns one of a site's shares.
-func (s *Store) GetShare(ctx context.Context, siteID, id string) (Share, error) {
-	return s.get(ctx, `WHERE site_id = ? AND id = ?`, siteID, id)
-}
-
 // ShareBySlug resolves a public slug.
 func (s *Store) ShareBySlug(ctx context.Context, slug string) (Share, error) {
 	slug = strings.TrimSpace(slug)

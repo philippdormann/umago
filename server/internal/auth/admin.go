@@ -225,12 +225,6 @@ func (a *Admin) Logout(ctx context.Context, token string) {
 	}
 }
 
-// Valid reports whether a raw session token is live.
-func (a *Admin) Valid(ctx context.Context, token string) bool {
-	_, ok := a.Identity(ctx, token)
-	return ok
-}
-
 // Identity resolves a raw session token to who it acts as.
 func (a *Admin) Identity(ctx context.Context, token string) (Session, bool) {
 	if token == "" {

@@ -140,9 +140,6 @@ func (staleError) Error() string { return "this connect link has expired; try ag
 
 var errStale = staleError{}
 
-// IsStale reports whether err came from an expired or reused state.
-func IsStale(err error) bool { _, ok := err.(staleError); return ok }
-
 // MatchProperty picks the Search Console property for a domain: the
 // domain property first, then URL-prefix properties with and without www.
 func MatchProperty(domain string, props []string) string {

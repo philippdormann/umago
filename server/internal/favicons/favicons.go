@@ -28,9 +28,6 @@ const (
 	positive = 30 * 24 * time.Hour // how long a fetched icon is trusted
 )
 
-// ErrBlocked is returned for addresses the guard refuses.
-var ErrBlocked = netguard.ErrBlocked
-
 // Fetcher fetches icons.
 type Fetcher struct {
 	client *http.Client
