@@ -556,18 +556,9 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 	if s.GeoIP != nil && enrich.HeaderCountry(r.Header) == "" {
 		raw.IP = ip
 	}
-	title := strings.TrimSpace(in.Title)
-	if len(title) > 500 {
-		title = title[:500]
-	}
-	lang := strings.TrimSpace(in.Lang)
-	if len(lang) > 35 {
-		lang = lang[:35]
-	}
-	tag := strings.TrimSpace(in.Tag)
-	if len(tag) > 50 {
-		tag = tag[:50]
-	}
+	title := events.CapString(in.Title, 500)
+	lang := events.CapString(in.Lang, 35)
+	tag := events.CapString(in.Tag, 50)
 	ev := events.Event{
 		SiteID: site.ID, At: now, Kind: events.KindPageview, Path: path, Hostname: host, Tag: tag,
 		RefHost: refHost, Country: country, Region: region,
@@ -587,9 +578,7 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 		ev.Kind = events.KindVitals
 		ev.Vitals = &events.Vitals{LCP: clampVital(in.LCP, 3600000), INP: clampVital(in.INP, 3600000), CLS: clampVital(in.CLS, 100), FCP: clampVital(in.FCP, 3600000), TTFB: clampVital(in.TTFB, 3600000)}
 	default:
-		if len(name) > 50 {
-			name = name[:50]
-		}
+		name = events.CapString(name, 50)
 		ev.Kind, ev.Name = events.KindEvent, name
 		ev.Props = events.ParseProps(in.Props, s.PropsOptions)
 	}

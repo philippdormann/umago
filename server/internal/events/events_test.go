@@ -6,6 +6,21 @@ import (
 	"unicode/utf8"
 )
 
+func TestCapString(t *testing.T) {
+	if got := CapString("  hello  ", 500); got != "hello" {
+		t.Fatalf("trim: %q", got)
+	}
+	if got := CapString("hello", 5); got != "hello" {
+		t.Fatalf("exact cap changed: %q", got)
+	}
+	// Byte 4 falls inside the second é (bytes 3-4), so the result must stop
+	// at the previous boundary, not store invalid UTF-8.
+	got := CapString("aééé", 4)
+	if want := "aé"; got != want || !utf8.ValidString(got) {
+		t.Fatalf("multibyte: %q, want %q (valid=%v)", got, want, utf8.ValidString(got))
+	}
+}
+
 func TestDistinctID(t *testing.T) {
 	if got := DistinctID("  user-123  "); got != "user-123" {
 		t.Fatalf("trim: %q", got)

@@ -107,19 +107,27 @@ func VisitorHash(salt, siteID, ip, ua string) string {
 // field can carry past raw-event retention.
 const MaxDistinctIDLen = 50
 
+// CapString trims s and caps it to at most n bytes without splitting a
+// UTF-8 rune at the edge.
+func CapString(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if n < 0 {
+		n = 0
+	}
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // DistinctID trims and caps a site-supplied user id without splitting a
 // UTF-8 rune. It does not hash: the id is the site's own and the dashboard
 // shows it back, so callers must already have made it pseudonymous.
 func DistinctID(raw string) string {
-	id := strings.TrimSpace(raw)
-	if len(id) <= MaxDistinctIDLen {
-		return id
-	}
-	n := MaxDistinctIDLen
-	for n > 0 && !utf8.RuneStart(id[n]) {
-		n--
-	}
-	return id[:n]
+	return CapString(raw, MaxDistinctIDLen)
 }
 
 const (
