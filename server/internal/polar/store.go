@@ -8,11 +8,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/philippdormann/umago/server/internal/database"
+	"fmt"
 	"strings"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/secret"
 )
 
 // ErrNotConnected is returned when a site has no Polar connection.
@@ -65,24 +67,41 @@ type Order struct {
 	Landing        string
 }
 
-// Store persists connections and orders.
-type Store struct{ db *database.DB }
+// Store persists connections and orders. box encrypts access tokens and
+// webhook secrets before they are written; a nil box keeps them in plaintext.
+type Store struct {
+	db  *database.DB
+	box *secret.Box
+}
 
-// NewStore returns a Store.
-func NewStore(db *database.DB) *Store { return &Store{db: db} }
+// NewStore returns a Store. Pass a nil box when token encryption is not
+// configured; plaintext rows written earlier stay readable either way.
+func NewStore(db *database.DB, box *secret.Box) *Store { return &Store{db: db, box: box} }
 
 const connCols = `site_id, access_token, server, product_ids, webhook_secret, connected_at, synced_at, sync_error`
 
-func scanConn(row interface{ Scan(...any) error }) (Connection, error) {
+func (s *Store) scanConn(row interface{ Scan(...any) error }) (Connection, error) {
 	var c Connection
-	err := row.Scan(&c.SiteID, &c.AccessToken, &c.Server, &c.ProductIDs, &c.WebhookSecret, &c.ConnectedAt, &c.SyncedAt, &c.SyncError)
+	if err := row.Scan(&c.SiteID, &c.AccessToken, &c.Server, &c.ProductIDs, &c.WebhookSecret, &c.ConnectedAt, &c.SyncedAt, &c.SyncError); err != nil {
+		return c, err
+	}
+	token, err := s.box.Open(c.AccessToken)
+	if err != nil {
+		return Connection{}, fmt.Errorf("access token for site %s: %w", c.SiteID, err)
+	}
+	c.AccessToken = token
+	whSecret, err := s.box.Open(c.WebhookSecret)
+	if err != nil {
+		return Connection{}, fmt.Errorf("webhook secret for site %s: %w", c.SiteID, err)
+	}
+	c.WebhookSecret = whSecret
 	c.HasWebhookSecret = c.WebhookSecret != ""
-	return c, err
+	return c, nil
 }
 
 // Get returns the site's connection or ErrNotConnected.
 func (s *Store) Get(ctx context.Context, siteID string) (Connection, error) {
-	c, err := scanConn(s.db.QueryRowContext(ctx, `SELECT `+connCols+` FROM polar_connections WHERE site_id = ?`, siteID))
+	c, err := s.scanConn(s.db.QueryRowContext(ctx, `SELECT `+connCols+` FROM polar_connections WHERE site_id = ?`, siteID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Connection{}, ErrNotConnected
 	}
@@ -98,7 +117,7 @@ func (s *Store) List(ctx context.Context) ([]Connection, error) {
 	defer rows.Close()
 	var out []Connection
 	for rows.Next() {
-		c, err := scanConn(rows)
+		c, err := s.scanConn(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -108,7 +127,9 @@ func (s *Store) List(ctx context.Context) ([]Connection, error) {
 }
 
 // Save inserts or replaces a connection. Orders are cleared when the
-// server or product filter changes, since they may no longer belong.
+// server or product filter changes, since they may no longer belong. The
+// access token and webhook secret are sealed with the store's key when
+// encryption is configured.
 func (s *Store) Save(ctx context.Context, c Connection) error {
 	if c.ConnectedAt == "" {
 		c.ConnectedAt = ids.Now()
@@ -116,12 +137,20 @@ func (s *Store) Save(ctx context.Context, c Connection) error {
 	if c.Server == "" {
 		c.Server = DefaultServer
 	}
+	token, err := s.box.Seal(c.AccessToken)
+	if err != nil {
+		return fmt.Errorf("seal access token: %w", err)
+	}
+	whSecret, err := s.box.Seal(c.WebhookSecret)
+	if err != nil {
+		return fmt.Errorf("seal webhook secret: %w", err)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	prev, err := scanConn(tx.QueryRowContext(ctx, `SELECT `+connCols+` FROM polar_connections WHERE site_id = ?`, c.SiteID))
+	prev, err := s.scanConn(tx.QueryRowContext(ctx, `SELECT `+connCols+` FROM polar_connections WHERE site_id = ?`, c.SiteID))
 	if err == nil && (prev.Server != c.Server || prev.ProductIDs != c.ProductIDs) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM polar_orders WHERE site_id = ?`, c.SiteID); err != nil {
 			return err
@@ -130,7 +159,7 @@ func (s *Store) Save(ctx context.Context, c Connection) error {
 	_, err = tx.ExecContext(ctx, `INSERT INTO polar_connections (`+connCols+`) VALUES (?,?,?,?,?,?,?,?)
 		ON CONFLICT(site_id) DO UPDATE SET access_token=excluded.access_token, server=excluded.server, product_ids=excluded.product_ids,
 		webhook_secret=excluded.webhook_secret, synced_at='', sync_error=''`,
-		c.SiteID, c.AccessToken, c.Server, c.ProductIDs, c.WebhookSecret, c.ConnectedAt, "", "")
+		c.SiteID, token, c.Server, c.ProductIDs, whSecret, c.ConnectedAt, "", "")
 	if err != nil {
 		return err
 	}
@@ -155,6 +184,59 @@ func (s *Store) Delete(ctx context.Context, siteID string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// SealAll encrypts stored access tokens and webhook secrets that predate
+// encryption. It is idempotent: already sealed values are skipped, so it
+// is safe on every start. With a nil box (encryption disabled) it does
+// nothing.
+func (s *Store) SealAll(ctx context.Context) error {
+	if s.box == nil {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT site_id, access_token, webhook_secret FROM polar_connections`)
+	if err != nil {
+		return err
+	}
+	type legacy struct{ siteID, token, webhookSecret string }
+	var pending []legacy
+	for rows.Next() {
+		var l legacy
+		if err := rows.Scan(&l.siteID, &l.token, &l.webhookSecret); err != nil {
+			rows.Close()
+			return err
+		}
+		if (l.token != "" && !secret.Encrypted(l.token)) || (l.webhookSecret != "" && !secret.Encrypted(l.webhookSecret)) {
+			pending = append(pending, l)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, l := range pending {
+		token := l.token
+		if !secret.Encrypted(token) {
+			sealed, err := s.box.Seal(token)
+			if err != nil {
+				return fmt.Errorf("seal access token for site %s: %w", l.siteID, err)
+			}
+			token = sealed
+		}
+		whSecret := l.webhookSecret
+		if !secret.Encrypted(whSecret) {
+			sealed, err := s.box.Seal(whSecret)
+			if err != nil {
+				return fmt.Errorf("seal webhook secret for site %s: %w", l.siteID, err)
+			}
+			whSecret = sealed
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE polar_connections SET access_token = ?, webhook_secret = ? WHERE site_id = ?`, token, whSecret, l.siteID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MarkSynced records a sync outcome. An empty errMsg means success.

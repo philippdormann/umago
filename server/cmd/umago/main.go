@@ -116,7 +116,13 @@ func run() error {
 			log.Warn("google.tokens_unencrypted", "hint", "set UMAGO_ENCRYPTION_KEY to encrypt stored OAuth tokens at rest")
 		}
 	}
-	polarSvc := polar.NewService(polar.NewStore(db), polar.NewClient(), log)
+	polarStore := polar.NewStore(db, box)
+	if box != nil {
+		if err := polarStore.SealAll(ctx); err != nil {
+			return fmt.Errorf("encrypt stored polar credentials: %w", err)
+		}
+	}
+	polarSvc := polar.NewService(polarStore, polar.NewClient(), log)
 	polarSvc.Domain = func(ctx context.Context, id string) string {
 		st, err := siteStore.Get(ctx, id)
 		if err != nil {

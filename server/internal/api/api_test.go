@@ -59,7 +59,7 @@ func newServer(t *testing.T, user, pass string) *Server {
 		Annotations:   annotations.New(db),
 		GeoIP:         geoip.New(db, log),
 		Google:        searchconsole.NewService(searchconsole.NewStore(db, nil), searchconsole.NewClient("", ""), log),
-		Polar:         polar.NewService(polar.NewStore(db), polar.NewClient(), log),
+		Polar:         polar.NewService(polar.NewStore(db, nil), polar.NewClient(), log),
 		Notifications: notifier,
 	}
 	s.Writer.Enrich = s.EnrichBatch
