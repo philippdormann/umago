@@ -1,6 +1,6 @@
 <script lang="ts">
   // Per-site dashboard: metrics, chart, breakdowns, world map, settings.
-  import { api, conditionsFromURL, DEFAULT_RANGE, flatFilters, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Condition, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type Operator, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Segment as SavedSegment, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
+  import { api, conditionsFromURL, DEFAULT_RANGE, DIMS, flatFilters, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Condition, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type Operator, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Segment as SavedSegment, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
   import { setAccentOverride } from '../lib/accent'
   import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
   import { pageIn, panel } from '../lib/motion'
@@ -20,6 +20,8 @@
   import { loadScriptName, setScriptName, snippetFor } from '../lib/script.svelte'
   import { confirmAction } from '../lib/confirm.svelte'
   import { pushToast } from '../lib/toast.svelte'
+  import { createCopyFeedback } from '../lib/clipboard.svelte'
+  import { createKeyedDebouncer } from '../lib/debounce'
   import SegmentsPanel from '../lib/ui/SegmentsPanel.svelte'
 
   let { id }: { id: string } = $props()
@@ -61,7 +63,6 @@
   // shareable; old flat ?dim=key links are read back as "is" conditions.
   // Filtered views come from raw events, so the server may truncate them to
   // the retention window.
-  const DIMS: Dim[] = ['page', 'ref', 'entry', 'exit', 'channel', 'country', 'region', 'language', 'device', 'browser', 'os', 'title', 'hostname', 'tag', 'event', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'fbclid', 'msclkid', 'ttclid', 'li_fat_id', 'twclid', 'distinct_id']
   let conditions = $state<Condition[]>(conditionsFromURL(location.search, DIMS))
   const filters = $derived<Filters>(flatFilters(conditions))
   const hasFilters = $derived(conditions.length > 0)
@@ -103,8 +104,9 @@
   }
   const selectedKey = (dim: Dim) => (filters[dim] === undefined ? undefined : filters[dim] === '' ? (dim === 'ref' ? 'direct' : dim === 'country' ? 'XX' : '∅') : filters[dim])
   let settingsOpen = $state(false)
-  let copiedSnippet = $state(false)
-  let copiedShareId = $state<string | null>(null)
+  const snippetCopy = createCopyFeedback()
+  const shareCopy = createCopyFeedback()
+  const embedCopy = createCopyFeedback()
   let pageVisible = $state(typeof document === 'undefined' ? true : !document.hidden)
   let meRole = $state('')
   const canWrite = $derived(meRole !== 'viewer')
@@ -117,7 +119,6 @@
   let sharePassword = $state('')
   let shareSegment = $state('')
   let shareSegments = $state<SavedSegment[]>([])
-  let copiedEmbedId = $state<string | null>(null)
   let teams = $state<Team[]>([])
   async function loadShares() {
     try {
@@ -197,23 +198,11 @@
   const widgetURL = (slug: string) => `${location.origin}/share/${slug}?widget=1`
   const iframeFor = (url: string, label: string) =>
     `<iframe src="${url}" title="${label}" style="border:0;width:100%;height:420px" loading="lazy"></iframe>`
-  async function copyEmbed(slug: string, url: string) {
-    try {
-      await navigator.clipboard.writeText(iframeFor(url, `Umago ${slug}`))
-      copiedEmbedId = slug
-      setTimeout(() => {
-        if (copiedEmbedId === slug) copiedEmbedId = null
-      }, 1500)
-    } catch {}
+  function copyEmbed(slug: string, url: string) {
+    embedCopy.copy(iframeFor(url, `Umago ${slug}`), slug)
   }
-  async function copyShare(slug: string) {
-    try {
-      await navigator.clipboard.writeText(shareURL(slug))
-      copiedShareId = slug
-      setTimeout(() => {
-        if (copiedShareId === slug) copiedShareId = null
-      }, 1500)
-    } catch {}
+  function copyShare(slug: string) {
+    shareCopy.copy(shareURL(slug), slug)
   }
   // The map pulls in MapLibre; load it only when the map section is about to
   // scroll into view, so dashboards that never show a map never pay for it.
@@ -926,12 +915,8 @@
   $effect(() => {
     loadScriptName().then((n) => setScriptName(n))
   })
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(snippet)
-      copiedSnippet = true
-      setTimeout(() => (copiedSnippet = false), 1500)
-    } catch {}
+  function copy() {
+    snippetCopy.copy(snippet, 'snippet')
   }
   // Empty state: no pageviews and no visitors in range and no events yet.
   // Show an onboarding hero instead of a wall of zero cards.
@@ -950,15 +935,14 @@
       checking = false
     }
   }
-  let timers: Record<string, ReturnType<typeof setTimeout>> = {}
+  const debounce = createKeyedDebouncer()
   function save(patch: Parameters<typeof api.updateSite>[1], key: string) {
-    clearTimeout(timers[key])
-    timers[key] = setTimeout(() => {
+    debounce(key, 400, () => {
       api
         .updateSite(id, patch)
         .then((s) => (site = { ...site!, ...s }))
         .catch((e: any) => (error = e.message))
-    }, 400)
+    })
   }
   /** Per-site accent; '' hands the page back to the account-wide colour. */
   function pickAccent(hex: string) {
@@ -1015,7 +999,7 @@
       </div>
       <div class="code">
         <span class="snippet">{snippet}</span>
-        <button type="button" class="copy" onclick={copy}>{copiedSnippet ? 'Copied' : 'Copy'}</button>
+        <button type="button" class="copy" onclick={copy}>{snippetCopy.copied ? 'Copied' : 'Copy'}</button>
       </div>
       <div class="setting">
         <div class="text"><div class="label">Name</div></div>
@@ -1113,9 +1097,9 @@
             <div class="tr share-row" role="row">
               <span role="cell" class="mono">{shareURL(sh.slug)}</span>
               <span role="cell" class="meta">{sh.password_protected ? 'Password protected' : 'Public'}{sh.segment_name ? ` · ${sh.segment_name}` : ''}</span>
-              <span role="cell"><button type="button" class="plain" onclick={() => copyShare(sh.slug)}>{copiedShareId === sh.slug ? 'Copied' : 'Copy URL'}</button></span>
-              <span role="cell"><button type="button" class="plain" onclick={() => copyEmbed(sh.slug, embedURL(sh.slug))}>{copiedEmbedId === sh.slug ? 'Copied' : 'Embed'}</button></span>
-              <span role="cell"><button type="button" class="plain" onclick={() => copyEmbed(sh.slug + '-w', widgetURL(sh.slug))}>{copiedEmbedId === sh.slug + '-w' ? 'Copied' : 'Widget'}</button></span>
+              <span role="cell"><button type="button" class="plain" onclick={() => copyShare(sh.slug)}>{shareCopy.copied === sh.slug ? 'Copied' : 'Copy URL'}</button></span>
+              <span role="cell"><button type="button" class="plain" onclick={() => copyEmbed(sh.slug, embedURL(sh.slug))}>{embedCopy.copied === sh.slug ? 'Copied' : 'Embed'}</button></span>
+              <span role="cell"><button type="button" class="plain" onclick={() => copyEmbed(sh.slug + '-w', widgetURL(sh.slug))}>{embedCopy.copied === sh.slug + '-w' ? 'Copied' : 'Widget'}</button></span>
               <span role="cell"><button type="button" class="plain" onclick={() => removeShare(sh)}>Revoke</button></span>
               <span role="cell" class="meta" title={sh.created_at}>by {sh.created_by || 'unknown'} · {fmtExact(sh.created_at)} ({fmtAgo(sh.created_at)})</span>
             </div>
@@ -1266,7 +1250,7 @@
                 {#if polar.connection.sync_error}
                   · <span class="bad">{polar.connection.sync_error}</span>
                 {:else if polar.connection.synced_at}
-                  · synced {new Date(polar.connection.synced_at).toLocaleString()}
+                  · synced {fmtExact(polar.connection.synced_at)}
                 {:else}
                   · first pull pending
                 {/if}
@@ -1403,7 +1387,7 @@
               <div class="step-h">Paste before <span class="mono">&lt;/head&gt;</span></div>
               <div class="code dark">
                 <span class="snippet">{snippet}</span>
-                <button type="button" class="copy" onclick={copy}>{copiedSnippet ? 'Copied' : 'Copy'}</button>
+                <button type="button" class="copy" onclick={copy}>{snippetCopy.copied ? 'Copied' : 'Copy'}</button>
               </div>
             </div>
           </div>
@@ -1598,7 +1582,7 @@
           <div class="table sessions-table" role="table" aria-label="Recent sessions">
             <div class="tr th" role="row"><span role="columnheader">Started</span><span role="columnheader">Length</span><span role="columnheader">Pages</span><span role="columnheader">Events</span><span role="columnheader">Path</span><span role="columnheader">Where</span></div>
             {#each sessions.slice(0, 20) as s (s.visit_id)}
-              <div class="tr" role="row"><span role="cell" class="muted">{new Date(s.started).toLocaleString()}</span><span role="cell">{s.duration_secs ? fmtDur(s.duration_secs) : '-'}</span><span role="cell">{s.pageviews}</span><span role="cell">{s.events}</span><span role="cell" class="mono">{s.entry}{s.exit !== s.entry ? ' → ' + s.exit : ''}</span><span role="cell" class="muted">{countryName(s.country)}{s.browser ? ' · ' + s.browser : ''}</span></div>
+              <div class="tr" role="row"><span role="cell" class="muted">{fmtExact(s.started)}</span><span role="cell">{s.duration_secs ? fmtDur(s.duration_secs) : '-'}</span><span role="cell">{s.pageviews}</span><span role="cell">{s.events}</span><span role="cell" class="mono">{s.entry}{s.exit !== s.entry ? ' → ' + s.exit : ''}</span><span role="cell" class="muted">{countryName(s.country)}{s.browser ? ' · ' + s.browser : ''}</span></div>
             {/each}
           </div>
           </div>

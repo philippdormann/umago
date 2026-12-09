@@ -34,6 +34,15 @@ export type Dim =
   | 'gclid' | 'fbclid' | 'msclkid' | 'ttclid' | 'li_fat_id' | 'twclid'
   | 'distinct_id'
 
+/** Every dimension, in the server's canonical order (rollup.Dims). */
+export const DIMS: Dim[] = [
+  'page', 'ref', 'entry', 'exit', 'channel', 'country', 'region', 'language',
+  'device', 'browser', 'os', 'title', 'hostname', 'tag', 'event',
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+  'gclid', 'fbclid', 'msclkid', 'ttclid', 'li_fat_id', 'twclid',
+  'distinct_id',
+]
+
 export interface Marker {
   t: string
   ref: string
@@ -595,26 +604,6 @@ export interface ImportJob {
   finished_at: string
 }
 
-async function uploadImport<T>(path: string, file: File, site_id: string, format: ImportFormat): Promise<T> {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('site_id', site_id)
-  form.append('format', format)
-  const res = await fetch(path, { method: 'POST', body: form })
-  const text = await res.text()
-  let parsed: any = null
-  try {
-    parsed = text ? JSON.parse(text) : null
-  } catch {
-    parsed = null
-  }
-  if (!res.ok) {
-    if (res.status === 401 && parsed?.error === 'login_required') onLoginRequired?.()
-    throw new ApiError(res.status, parsed?.error ?? 'error', parsed?.message ?? `Request failed (${res.status})`)
-  }
-  return parsed as T
-}
-
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -630,12 +619,8 @@ export function setLoginHandler(fn: (() => void) | null) {
   onLoginRequired = fn
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  })
+/** Shared response handling: JSON body, 204, and the login-required hook. */
+async function parseResponse<T>(res: Response): Promise<T> {
   if (res.status === 204) return undefined as T
   const text = await res.text()
   let parsed: any = null
@@ -649,6 +634,23 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new ApiError(res.status, parsed?.error ?? 'error', parsed?.message ?? `Request failed (${res.status})`)
   }
   return parsed as T
+}
+
+async function uploadImport<T>(path: string, file: File, site_id: string, format: ImportFormat): Promise<T> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('site_id', site_id)
+  form.append('format', format)
+  return parseResponse<T>(await fetch(path, { method: 'POST', body: form }))
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  return parseResponse<T>(res)
 }
 
 export const api = {
@@ -772,17 +774,7 @@ export const api = {
   uploadGeoip: async (file: File): Promise<GeoIPStatus> => {
     const form = new FormData()
     form.append('file', file)
-    const res = await fetch('/api/v1/geoip/upload', { method: 'POST', body: form })
-    if (res.status === 204) return undefined as unknown as GeoIPStatus
-    const text = await res.text()
-    let parsed: any = null
-    try {
-      parsed = text ? JSON.parse(text) : null
-    } catch {
-      parsed = null
-    }
-    if (!res.ok) throw new ApiError(res.status, parsed?.error ?? 'error', parsed?.message ?? `Request failed (${res.status})`)
-    return parsed as GeoIPStatus
+    return parseResponse<GeoIPStatus>(await fetch('/api/v1/geoip/upload', { method: 'POST', body: form }))
   },
 
   google: (id: string) => request<{ status: GoogleStatus; redirect_uri: string }>('GET', `/api/v1/sites/${id}/google`),

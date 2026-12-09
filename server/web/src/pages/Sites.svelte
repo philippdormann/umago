@@ -2,6 +2,7 @@
   // Root index of tracked websites, with add form and tracking code.
   import { api, siteIconURL, type AllSites, type Site } from '../lib/api'
   import { loadScriptName, setScriptName, snippetFor } from '../lib/script.svelte'
+  import { createCopyFeedback } from '../lib/clipboard.svelte'
   import { confirmAction } from '../lib/confirm.svelte'
   import { fmtDelta, fmtNum } from '../lib/format'
   import { link } from '../lib/router.svelte'
@@ -24,8 +25,7 @@
   let adding = $state(false)
   let showAdd = $state(false)
   let code = $state<string | null>(null) // site id whose tracking code is open
-  let copiedId = $state<string | null>(null)
-  let copyTimer: ReturnType<typeof setTimeout> | null = null
+  const copyFeedback = createCopyFeedback()
   let dragging = $state<string | null>(null)
   let over = $state<string | null>(null)
 
@@ -78,16 +78,6 @@
       .catch((e: any) => (error = e.message))
   }
   const snippet = (s: Site) => snippetFor(s.id)
-  async function copy(s: Site) {
-    try {
-      await navigator.clipboard.writeText(snippet(s))
-      copiedId = s.id
-      if (copyTimer) clearTimeout(copyTimer)
-      copyTimer = setTimeout(() => {
-        if (copiedId === s.id) copiedId = null
-      }, 1500)
-    } catch {}
-  }
   function retry() {
     dismissed = false
     load()
@@ -200,7 +190,7 @@
           <div class="code-wrap" transition:panel>
             <div class="code">
               <span class="snippet">{snippet(s)}</span>
-              <button type="button" class="copy" onclick={() => copy(s)}>{copiedId === s.id ? 'Copied' : 'Copy'}</button>
+              <button type="button" class="copy" onclick={() => copyFeedback.copy(snippet(s), s.id)}>{copyFeedback.copied === s.id ? 'Copied' : 'Copy'}</button>
             </div>
             <div class="hint">Paste before the closing &lt;/head&gt; tag. No cookies, no consent banner needed. Site ID: {s.id}</div>
           </div>

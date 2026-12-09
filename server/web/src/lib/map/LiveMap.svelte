@@ -4,27 +4,23 @@
   // slow auto-rotation that pauses while the user is interacting.
   import Map from './Map.svelte'
   import Land from './Land.svelte'
-  import Arcs, { type Arc } from './Arcs.svelte'
+  import Arcs from './Arcs.svelte'
   import Marker from './Marker.svelte'
+  import { mapArcs, mapHub, mapMax, mapPoints, tipFor, type MapTip } from './points'
   import type * as MapLibreGL from 'maplibre-gl'
   import type { Live } from '../api'
-  import { countryCentroid, countryName, flag, fmtNum } from '../format'
+  import { countryName, flag, fmtNum } from '../format'
 
   let { live, home }: { live: Live; home: string } = $props()
   let map = $state<MapLibreGL.Map | null>(null)
 
-  const points = $derived(
-    live.countries
-      .map((r) => ({ cc: r.key, visitors: r.visitors, at: countryCentroid(r.key) }))
-      .filter((p): p is { cc: string; visitors: number; at: [number, number] } => p.at !== null),
-  )
-  const max = $derived(Math.max(1, ...points.map((p) => p.visitors)))
-  const hub = $derived(countryCentroid(home) ?? points[0]?.at ?? null)
-  const arcs = $derived<Arc[]>(hub ? points.filter((p) => p.cc !== home).map((p) => ({ id: p.cc, from: p.at, to: hub!, weight: p.visitors / max })) : [])
-  let tip = $state<{ cc: string; visitors: number; x: number; y: number } | null>(null)
+  const points = $derived(mapPoints(live.countries))
+  const max = $derived(mapMax(points))
+  const hub = $derived(mapHub(points, home))
+  const arcs = $derived(mapArcs(points, home, hub, max))
+  let tip = $state<MapTip | null>(null)
   function enter(p: { cc: string; visitors: number }, el: HTMLElement) {
-    const r = el.getBoundingClientRect()
-    tip = { cc: p.cc, visitors: p.visitors, x: r.left + r.width / 2, y: r.top }
+    tip = tipFor(p, el)
   }
 
   // Auto-rotate: nudge the centre longitude each frame unless the user is

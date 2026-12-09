@@ -1,6 +1,8 @@
 // Canonical tracking snippet name: first entry of UMAGO_SCRIPT_NAMES,
 // served by GET /api/v1/theme as script_name. Defaults to umago.js until
 // the theme loads so the UI never blocks on it.
+import { api } from './api'
+
 let name = $state('umago.js')
 let loaded = false
 let inflight: Promise<string> | null = null
@@ -21,10 +23,10 @@ export function setScriptName(v: string) {
 export function loadScriptName(): Promise<string> {
   if (loaded) return Promise.resolve(name)
   if (!inflight) {
-    inflight = fetch('/api/v1/theme')
-      .then((r) => (r.ok ? r.json() : null))
+    inflight = api
+      .theme()
       .then((t) => {
-        if (t && valid(t.script_name)) name = t.script_name
+        if (valid(t.script_name)) name = t.script_name
         loaded = true
         return name
       })

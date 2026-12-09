@@ -13,6 +13,8 @@
   import Modal from '../lib/ui/Modal.svelte'
   import * as Tabs from '../lib/components/ui/tabs/index.js'
   import { confirmAction } from '../lib/confirm.svelte'
+  import { createCopyFeedback } from '../lib/clipboard.svelte'
+  import { createKeyedDebouncer } from '../lib/debounce'
 
   let { ontitle }: { ontitle: (t: string) => void } = $props()
   let status = $state<Status | null>(null)
@@ -22,8 +24,7 @@
   let error = $state('')
   let tokenName = $state('')
   let minted = $state<{ name: string; secret: string } | null>(null)
-  let copiedId = $state<string | null>(null)
-  let copyTimer: ReturnType<typeof setTimeout> | null = null
+  const copyFeedback = createCopyFeedback()
   let me = $state<{ username?: string; role?: string }>({})
   const isAdmin = $derived(!me.role || me.role === 'admin')
   // Settings tabs (shadcn Tabs). Deep-linked via location.hash so a tab
@@ -105,17 +106,6 @@
   let geoSaveState = $state<'idle' | 'saving' | 'saved'>('idle')
   let geoSavedAt = $state<Date | null>(null)
 
-  async function copy(text: string, id: string) {
-    try {
-      await navigator.clipboard.writeText(text)
-      copiedId = id
-      if (copyTimer) clearTimeout(copyTimer)
-      copyTimer = setTimeout(() => {
-        if (copiedId === id) copiedId = null
-      }, 1500)
-    } catch {}
-  }
-
   async function load() {
     try {
       const meRes = await api.me().catch(() => null)
@@ -157,11 +147,10 @@
     load()
   })
 
-  let timers: Record<string, ReturnType<typeof setTimeout>> = {}
+  const debounce = createKeyedDebouncer()
   function save(patch: Parameters<typeof api.updateSettings>[0], key = 'x', delay = 0) {
     saveState = 'saving'
-    clearTimeout(timers[key])
-    timers[key] = setTimeout(() => {
+    debounce(key, delay, () => {
       error = ''
       api
         .updateSettings(patch)
@@ -176,7 +165,7 @@
           error = e.message
           saveState = 'idle'
         })
-    }, delay)
+    })
   }
   function pickAccent(hex: string) {
     if (!isHex(hex)) return
@@ -652,7 +641,7 @@
     {#if backupCodes.length > 0}
       <div class="tokens">
         <div class="label">Backup codes</div>
-        <div class="hint">Each works once. Store them somewhere safe; they are never shown again. <button type="button" class="plain" onclick={() => copy(backupCodes.join('\n'), 'backup-codes')}>{copiedId === 'backup-codes' ? 'Copied' : 'Copy'}</button></div>
+        <div class="hint">Each works once. Store them somewhere safe; they are never shown again. <button type="button" class="plain" onclick={() => copyFeedback.copy(backupCodes.join('\n'), 'backup-codes')}>{copyFeedback.copied === 'backup-codes' ? 'Copied' : 'Copy'}</button></div>
         <pre class="config">{backupCodes.join('\n')}</pre>
       </div>
     {/if}
@@ -682,11 +671,11 @@
         <div class="minted" transition:panel>
           <div class="code">
             <span class="snippet">{minted.secret}</span>
-            <button type="button" class="copy" onclick={() => copy(minted!.secret, 'minted-token')}>{copiedId === 'minted-token' ? 'Copied' : 'Copy'}</button>
+            <button type="button" class="copy" onclick={() => copyFeedback.copy(minted!.secret, 'minted-token')}>{copyFeedback.copied === 'minted-token' ? 'Copied' : 'Copy'}</button>
           </div>
           <div class="hint">This is the only time "{minted.name}" is shown. Add it to your agent:</div>
           <pre class="config">{mcpConfig}</pre>
-          <div><button type="button" class="plain" onclick={() => copy(mcpConfig, 'mcp-config')}>{copiedId === 'mcp-config' ? 'Copied' : 'Copy config'}</button></div>
+          <div><button type="button" class="plain" onclick={() => copyFeedback.copy(mcpConfig, 'mcp-config')}>{copyFeedback.copied === 'mcp-config' ? 'Copied' : 'Copy config'}</button></div>
           <button type="button" class="plain" onclick={() => (minted = null)}>Done</button>
         </div>
       {/if}
@@ -716,7 +705,7 @@
           <div class="minted">
             <div class="code">
               <span class="snippet">{mintedKey.secret}</span>
-              <button type="button" class="copy" onclick={() => copy(mintedKey!.secret, 'minted-key')}>{copiedId === 'minted-key' ? 'Copied' : 'Copy'}</button>
+              <button type="button" class="copy" onclick={() => copyFeedback.copy(mintedKey!.secret, 'minted-key')}>{copyFeedback.copied === 'minted-key' ? 'Copied' : 'Copy'}</button>
             </div>
             <div class="hint">This is the only time "{mintedKey.name}" is shown.</div>
             <button type="button" class="plain" onclick={() => (mintedKey = null)}>Done</button>
@@ -934,7 +923,7 @@
     >
       {#if totpQR}<img class="totp-qr" src={totpQR} alt="2FA setup QR code" width="160" height="160" />{/if}
       {#if totpSecret}
-        <div class="hint">Secret: <code>{totpSecret}</code> <button type="button" class="plain" onclick={() => copy(totpSecret, 'totp-secret')}>{copiedId === 'totp-secret' ? 'Copied' : 'Copy'}</button></div>
+        <div class="hint">Secret: <code>{totpSecret}</code> <button type="button" class="plain" onclick={() => copyFeedback.copy(totpSecret, 'totp-secret')}>{copyFeedback.copied === 'totp-secret' ? 'Copied' : 'Copy'}</button></div>
       {/if}
       <Input bind:value={totpCode} placeholder="123456" aria-label="Authenticator code" inputmode="numeric" mono />
       {#if error}<p class="bad" role="alert">{error}</p>{/if}

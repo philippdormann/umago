@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { conditionQuery, conditionsFromURL, filterQuery, flatFilters, type Condition, type Dim } from './api'
-
-const DIMS: Dim[] = ['page', 'ref', 'entry', 'exit', 'channel', 'country', 'region', 'language', 'device', 'browser', 'os', 'title', 'hostname', 'tag', 'event', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'fbclid', 'msclkid', 'ttclid', 'li_fat_id', 'twclid', 'distinct_id']
+import { conditionQuery, conditionsFromURL, DIMS, filterQuery, flatFilters, type Condition } from './api'
 
 describe('dashboard filter URLs', () => {
   it('keeps flat click-to-filter links readable', () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Saved segments: apply, save the current view, edit and delete. Personal
   // segments belong to the signed-in user; site-wide ones are shared.
-  import { api, OPERATORS, type Condition, type Dim, type Operator, type Segment } from '../api'
+  import { api, DIMS, OPERATORS, type Condition, type Dim, type Operator, type Segment } from '../api'
   import { confirmAction } from '../confirm.svelte'
   import { panel } from '../motion'
   import Button from './Button.svelte'
@@ -10,7 +10,6 @@
 
   let { siteID, conditions, apply, canWrite = true }: { siteID: string; conditions: Condition[]; apply: (next: Condition[]) => void; canWrite?: boolean } = $props()
 
-  const DIMS: Dim[] = ['page', 'ref', 'entry', 'exit', 'channel', 'country', 'region', 'language', 'device', 'browser', 'os', 'title', 'hostname', 'tag', 'event', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'fbclid', 'msclkid', 'ttclid', 'li_fat_id', 'twclid', 'distinct_id']
   const label = (dim: Dim) => dim.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
 
   let segments = $state<Segment[]>([])
