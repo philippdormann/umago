@@ -107,3 +107,16 @@ export function fmtAgo(v: string, now: number = Date.now()): string {
   if (hours < 24) return `${hours}h ago`
   return `${Math.floor(hours / 24)}d ago`
 }
+
+/** Relative future as "in <1m", "in 5m", "in 3h", "in 4d" (e.g. expiry); "-" when unparseable. */
+export function fmtUntil(v: string, now: number = Date.now()): string {
+  const t = new Date(v).getTime()
+  if (isNaN(t)) return '-'
+  const secs = Math.floor((t - now) / 1000)
+  if (secs < 60) return 'in <1m'
+  const mins = Math.floor(secs / 60)
+  if (mins < 60) return `in ${mins}m`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `in ${hours}h`
+  return `in ${Math.floor(hours / 24)}d`
+}

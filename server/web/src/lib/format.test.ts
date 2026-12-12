@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countryCentroid, countryName, flag, fmtAgo, fmtDelta, fmtExact, fmtNum, fmtRatio } from './format'
+import { countryCentroid, countryName, flag, fmtAgo, fmtDelta, fmtExact, fmtNum, fmtRatio, fmtUntil } from './format'
 
 describe('format', () => {
   it('compacts numbers', () => {
@@ -38,5 +38,13 @@ describe('format', () => {
     expect(fmtAgo('2026-01-15T09:00:00Z', now)).toBe('3h ago')
     expect(fmtAgo('2026-01-11T12:00:00Z', now)).toBe('4d ago')
     expect(fmtAgo('garbage', now)).toBe('-')
+  })
+  it('formats relative future', () => {
+    const now = new Date('2026-01-15T12:00:00Z').getTime()
+    expect(fmtUntil('2026-01-15T12:00:30Z', now)).toBe('in <1m')
+    expect(fmtUntil('2026-01-15T12:05:00Z', now)).toBe('in 5m')
+    expect(fmtUntil('2026-01-15T15:00:00Z', now)).toBe('in 3h')
+    expect(fmtUntil('2026-01-19T12:00:00Z', now)).toBe('in 4d')
+    expect(fmtUntil('garbage', now)).toBe('-')
   })
 })
