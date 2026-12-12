@@ -8,6 +8,8 @@ package rollup
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/philippdormann/umago/server/internal/database"
 	"log/slog"
@@ -44,6 +46,14 @@ var NonemptyDims = map[string]bool{
 // MaxKeysPerDim caps distinct keys kept per dimension per day; the rest are
 // folded into "Other" so one noisy site cannot fill the disk.
 const MaxKeysPerDim = 500
+
+// Behavior caps bound the forever behavior rollups (daily_event_props and
+// daily_users) per site per day, busiest rows first, so one noisy site
+// cannot fill the disk with property values or identified-user rows.
+const (
+	MaxBehaviorPropRows = 5000
+	MaxBehaviorUserRows = 100000
+)
 
 // Run rebuilds every site's rollups for today and yesterday.
 func Run(ctx context.Context, db *database.DB, log *slog.Logger, now time.Time) error {
@@ -87,6 +97,11 @@ func Prune(ctx context.Context, db *database.DB, days int, now time.Time) (int64
 		{`DELETE FROM hourly_stats WHERE hour < ?`, cutoff + "T00"},
 		{`DELETE FROM daily_stats WHERE day < ?`, cutoff},
 		{`DELETE FROM visit_stats WHERE day < ?`, cutoff},
+		// Behavior rollups prune with the other rollups, never with raw
+		// retention: they are the long-lived record of event properties
+		// and identified-user activity.
+		{`DELETE FROM daily_event_props WHERE day < ?`, cutoff},
+		{`DELETE FROM daily_users WHERE day < ?`, cutoff},
 	} {
 		res, err := db.ExecContext(ctx, q.sql, q.arg)
 		if err != nil {
@@ -166,7 +181,51 @@ func Day(ctx context.Context, db *database.DB, siteID string, day time.Time) err
 	if err := dayVisits(ctx, tx, siteID, dayKey, from, to); err != nil {
 		return err
 	}
+	if err := dayBehavior(ctx, tx, siteID, dayKey, from, to); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// dayBehavior rebuilds the forever behavior rollups for one day from the
+// raw events that are still retained: event-property values and identified
+// users' daily activity. These rows outlive raw retention (they prune with
+// the rollup retention instead), which is what makes event-prop trends,
+// identified-user history and cohorts possible past the raw window.
+// Sites that opted out (behavior_rollups_enabled = 0) get this day's rows
+// cleared instead. A missing site row (tests) defaults to enabled.
+func dayBehavior(ctx context.Context, tx *database.Tx, siteID, dayKey, from, to string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM daily_event_props WHERE site_id = ? AND day = ?`, siteID, dayKey); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM daily_users WHERE site_id = ? AND day = ?`, siteID, dayKey); err != nil {
+		return err
+	}
+	var enabled int
+	err := tx.QueryRowContext(ctx, `SELECT behavior_rollups_enabled FROM sites WHERE id = ?`, siteID).Scan(&enabled)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && enabled == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO daily_event_props (site_id, day, event_name, prop_key, prop_value, events, visitors, users)
+		SELECT e.site_id, ?, e.name, ed.key, ed.sval, COUNT(*), COUNT(DISTINCT e.visitor), COUNT(DISTINCT NULLIF(e.distinct_id, ''))
+		FROM event_data ed JOIN events e ON e.id = ed.event_id
+		WHERE e.site_id = ? AND e.ts >= ? AND e.ts < ? AND e.kind = 'event'
+		GROUP BY e.name, ed.key, ed.sval ORDER BY COUNT(*) DESC, e.name, ed.key, ed.sval LIMIT ?`,
+		dayKey, siteID, from, to, MaxBehaviorPropRows); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO daily_users (site_id, day, distinct_id, pageviews, events, visits)
+		SELECT site_id, ?, distinct_id,
+			SUM(CASE WHEN kind = 'pageview' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN kind = 'event' THEN 1 ELSE 0 END),
+			COUNT(DISTINCT NULLIF(visit_id, ''))
+		FROM events WHERE site_id = ? AND ts >= ? AND ts < ? AND distinct_id != ''
+		GROUP BY distinct_id ORDER BY COUNT(*) DESC, distinct_id LIMIT ?`,
+		dayKey, siteID, from, to, MaxBehaviorUserRows)
+	return err
 }
 
 // dayEntryExit rolls up per-visit first (entry) or last (exit) page paths.

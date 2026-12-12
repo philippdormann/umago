@@ -164,33 +164,51 @@ func (s *Server) eventData(w http.ResponseWriter, r *http.Request) {
 		rangeError(w)
 		return
 	}
-	// Raw-event queries only reach back to retention.
+	// Windows reaching past raw retention are read from the forever
+	// behavior rollups instead of being clipped; in-retention windows keep
+	// the exact raw-event reading.
 	floor := s.Now().UTC().AddDate(0, 0, -s.retentionDays(r)).Truncate(24 * time.Hour)
+	// `from` stays as requested either way: raw path is exact in-window,
+	// rollup path carries the full window. Truncated stays false; the
+	// source field says which reading answered.
+	useRollup := floor.After(from)
 	truncated := false
-	if floor.After(from) {
-		from, truncated = floor, true
-	}
 	p, err := parsePage(q, 100, maxPageSize)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
+	source := "raw"
+	if useRollup {
+		source = "rollup"
+	}
 	if key := q.Get("key"); key != "" {
-		vals, total, err := s.Stats.EventValues(r.Context(), st.ID, event, key, from, to, p.limit, p.offset)
+		var vals []stats.ValueCount
+		var total int
+		if useRollup {
+			vals, total, err = s.Stats.EventValuesRollup(r.Context(), st.ID, event, key, from, to, p.limit, p.offset)
+		} else {
+			vals, total, err = s.Stats.EventValues(r.Context(), st.ID, event, key, from, to, p.limit, p.offset)
+		}
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		body := map[string]any{"event": event, "key": key, "range": rng, "values": vals, "grand_total": total, "truncated": truncated}
+		body := map[string]any{"event": event, "key": key, "range": rng, "values": vals, "grand_total": total, "truncated": truncated, "source": source}
 		writeJSON(w, http.StatusOK, p.addNext(body, len(vals)))
 		return
 	}
-	keys, err := s.Stats.EventKeys(r.Context(), st.ID, event, from, to, p.limit, p.offset)
+	var keys []stats.KeyCount
+	if useRollup {
+		keys, err = s.Stats.EventKeysRollup(r.Context(), st.ID, event, from, to, p.limit, p.offset)
+	} else {
+		keys, err = s.Stats.EventKeys(r.Context(), st.ID, event, from, to, p.limit, p.offset)
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, p.addNext(map[string]any{"event": event, "range": rng, "keys": keys, "truncated": truncated}, len(keys)))
+	writeJSON(w, http.StatusOK, p.addNext(map[string]any{"event": event, "range": rng, "keys": keys, "truncated": truncated, "source": source}, len(keys)))
 }
 
 // vitals reports Web Vitals percentiles.
@@ -257,6 +275,8 @@ func (s *Server) resetSite(w http.ResponseWriter, r *http.Request) {
 		`DELETE FROM hourly_stats WHERE site_id = ?`,
 		`DELETE FROM daily_stats WHERE site_id = ?`,
 		`DELETE FROM visit_stats WHERE site_id = ?`,
+		`DELETE FROM daily_event_props WHERE site_id = ?`,
+		`DELETE FROM daily_users WHERE site_id = ?`,
 	} {
 		if _, err := s.DB.ExecContext(r.Context(), q, id); err != nil {
 			s.fail(w, err)

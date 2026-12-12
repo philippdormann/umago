@@ -37,22 +37,26 @@ type Site struct {
 	// OwnerTeamID pins the site to a team; empty is visible to everyone.
 	OwnerTeamID string `json:"owner_team_id"`
 	// BadgeEnabled allows the public visitor badge SVG for this site.
-	BadgeEnabled bool   `json:"badge_enabled"`
-	HasFavicon   bool   `json:"has_favicon"`
-	Position     int    `json:"position"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
+	BadgeEnabled bool `json:"badge_enabled"`
+	// BehaviorRollupsEnabled keeps the forever event-property and identified
+	// user rollups (daily_event_props, daily_users) for this site.
+	BehaviorRollupsEnabled bool   `json:"behavior_rollups_enabled"`
+	HasFavicon             bool   `json:"has_favicon"`
+	Position               int    `json:"position"`
+	CreatedAt              string `json:"created_at"`
+	UpdatedAt              string `json:"updated_at"`
 }
 
 // Input is the writable subset of a site.
 type Input struct {
-	Name         *string `json:"name"`
-	Domain       *string `json:"domain"`
-	HomeCountry  *string `json:"home_country"`
-	Accent       *string `json:"accent"`
-	DefaultRange *string `json:"default_range"`
-	OwnerTeamID  *string `json:"owner_team_id"`
-	BadgeEnabled *bool   `json:"badge_enabled"`
+	Name                   *string `json:"name"`
+	Domain                 *string `json:"domain"`
+	HomeCountry            *string `json:"home_country"`
+	Accent                 *string `json:"accent"`
+	DefaultRange           *string `json:"default_range"`
+	OwnerTeamID            *string `json:"owner_team_id"`
+	BadgeEnabled           *bool   `json:"badge_enabled"`
+	BehaviorRollupsEnabled *bool   `json:"behavior_rollups_enabled"`
 }
 
 // Store persists sites and keeps an in-memory index for the ingest path.
@@ -67,15 +71,16 @@ type Store struct {
 // New returns a Store.
 func New(db *database.DB) *Store { return &Store{db: db, byID: map[string]Site{}} }
 
-const cols = `id, name, domain, home_country, accent, default_range, owner_team_id, favicon IS NOT NULL, position, created_at, updated_at, badge_enabled`
+const cols = `id, name, domain, home_country, accent, default_range, owner_team_id, favicon IS NOT NULL, position, created_at, updated_at, badge_enabled, behavior_rollups_enabled`
 
 func scan(row interface{ Scan(...any) error }) (Site, error) {
 	var s Site
 	var fav any
-	var badge int
-	err := row.Scan(&s.ID, &s.Name, &s.Domain, &s.HomeCountry, &s.Accent, &s.DefaultRange, &s.OwnerTeamID, &fav, &s.Position, &s.CreatedAt, &s.UpdatedAt, &badge)
+	var badge, behavior int
+	err := row.Scan(&s.ID, &s.Name, &s.Domain, &s.HomeCountry, &s.Accent, &s.DefaultRange, &s.OwnerTeamID, &fav, &s.Position, &s.CreatedAt, &s.UpdatedAt, &badge, &behavior)
 	s.HasFavicon = hasFavicon(fav)
 	s.BadgeEnabled = badge != 0
+	s.BehaviorRollupsEnabled = behavior != 0
 	return s, err
 }
 
@@ -214,8 +219,12 @@ func (s *Store) Create(ctx context.Context, in Input) (Site, error) {
 	if in.BadgeEnabled != nil {
 		site.BadgeEnabled = *in.BadgeEnabled
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO sites (id, name, domain, home_country, accent, default_range, owner_team_id, position, created_at, updated_at, badge_enabled) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		site.ID, site.Name, site.Domain, site.HomeCountry, site.Accent, site.DefaultRange, site.OwnerTeamID, site.Position, site.CreatedAt, site.UpdatedAt, boolIntSite(site.BadgeEnabled))
+	site.BehaviorRollupsEnabled = true
+	if in.BehaviorRollupsEnabled != nil {
+		site.BehaviorRollupsEnabled = *in.BehaviorRollupsEnabled
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sites (id, name, domain, home_country, accent, default_range, owner_team_id, position, created_at, updated_at, badge_enabled, behavior_rollups_enabled) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		site.ID, site.Name, site.Domain, site.HomeCountry, site.Accent, site.DefaultRange, site.OwnerTeamID, site.Position, site.CreatedAt, site.UpdatedAt, boolIntSite(site.BadgeEnabled), boolIntSite(site.BehaviorRollupsEnabled))
 	if database.IsUniqueViolation(err) {
 		return Site{}, fmt.Errorf("%w: %s is already tracked", ErrInvalid, d)
 	}
@@ -267,9 +276,12 @@ func (s *Store) Update(ctx context.Context, id string, in Input) (Site, error) {
 	if in.BadgeEnabled != nil {
 		site.BadgeEnabled = *in.BadgeEnabled
 	}
+	if in.BehaviorRollupsEnabled != nil {
+		site.BehaviorRollupsEnabled = *in.BehaviorRollupsEnabled
+	}
 	site.UpdatedAt = ids.Now()
-	_, err = s.db.ExecContext(ctx, `UPDATE sites SET name=?, domain=?, home_country=?, accent=?, default_range=?, owner_team_id=?, badge_enabled=?, updated_at=? WHERE id=?`,
-		site.Name, site.Domain, site.HomeCountry, site.Accent, site.DefaultRange, site.OwnerTeamID, boolIntSite(site.BadgeEnabled), site.UpdatedAt, site.ID)
+	_, err = s.db.ExecContext(ctx, `UPDATE sites SET name=?, domain=?, home_country=?, accent=?, default_range=?, owner_team_id=?, badge_enabled=?, behavior_rollups_enabled=?, updated_at=? WHERE id=?`,
+		site.Name, site.Domain, site.HomeCountry, site.Accent, site.DefaultRange, site.OwnerTeamID, boolIntSite(site.BadgeEnabled), boolIntSite(site.BehaviorRollupsEnabled), site.UpdatedAt, site.ID)
 	if database.IsUniqueViolation(err) {
 		return Site{}, fmt.Errorf("%w: %s is already tracked", ErrInvalid, site.Domain)
 	}
@@ -364,7 +376,7 @@ func (s *Store) Reorder(ctx context.Context, idList []string) error {
 // removed site leaves no events, rollups, connections, links, shares or
 // notification rules behind.
 var siteTables = []string{
-	"event_data", "events", "visits", "hourly_stats", "daily_stats", "visit_stats",
+	"event_data", "events", "visits", "hourly_stats", "daily_stats", "visit_stats", "daily_event_props", "daily_users",
 	"google_connections", "search_terms", "polar_connections", "polar_orders",
 	"links", "funnels", "shares", "mail_reports", "mail_report_sent", "annotations", "notification_rules",
 	"goals", "site_grants", "segments",

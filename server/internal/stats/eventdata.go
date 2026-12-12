@@ -15,6 +15,71 @@ type KeyCount struct {
 type ValueCount struct {
 	Value string `json:"value"`
 	Count int    `json:"count"`
+	// Visitors and Users are populated only on the rollup path; they are
+	// distinct visitor-days and distinct identified users per day, summed
+	// over the window.
+	Visitors int `json:"visitors,omitempty"`
+	Users    int `json:"users,omitempty"`
+}
+
+// EventKeysRollup is EventKeys over the forever behavior rollups, for
+// windows that reach past raw retention. Rows exist only for days built
+// since the behavior rollups shipped.
+func (s *Store) EventKeysRollup(ctx context.Context, siteID, event string, from, to time.Time, limit, offset int) ([]KeyCount, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT prop_key, SUM(events) FROM daily_event_props
+		WHERE site_id = ? AND event_name = ? AND day >= ? AND day <= ?
+		GROUP BY prop_key ORDER BY 2 DESC, 1 ASC LIMIT ? OFFSET ?`,
+		siteID, event, from.Format("2006-01-02"), to.Add(-time.Second).Format("2006-01-02"), limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []KeyCount{}
+	for rows.Next() {
+		var k KeyCount
+		if err := rows.Scan(&k.Key, &k.Events); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// EventValuesRollup is EventValues over the forever behavior rollups, with
+// per-day distinct visitor and identified-user counts summed over the
+// window. The returned total is the sum of events across all values.
+func (s *Store) EventValuesRollup(ctx context.Context, siteID, event, key string, from, to time.Time, limit, offset int) ([]ValueCount, int, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT prop_value, events, visitors, users, SUM(events) OVER() FROM (
+		SELECT prop_value, SUM(events) AS events, SUM(visitors) AS visitors, SUM(users) AS users
+		FROM daily_event_props WHERE site_id = ? AND event_name = ? AND prop_key = ? AND day >= ? AND day <= ?
+		GROUP BY prop_value) ORDER BY events DESC, prop_value ASC LIMIT ? OFFSET ?`,
+		siteID, event, key, from.Format("2006-01-02"), to.Add(-time.Second).Format("2006-01-02"), limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []ValueCount{}
+	total := 0
+	for rows.Next() {
+		var v ValueCount
+		if err := rows.Scan(&v.Value, &v.Count, &v.Visitors, &v.Users, &total); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, v)
+	}
+	return out, total, rows.Err()
 }
 
 // EventKeys lists one page of the property keys recorded for an event in
