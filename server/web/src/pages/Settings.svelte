@@ -168,6 +168,10 @@
   // Modal visibility for the add/create dialogs.
   let showMintToken = $state(false)
   let showMintKey = $state(false)
+  // Minting shows the secret exactly once: a double-submit would mint a
+  // second credential and overwrite the first secret unrecoverably.
+  let mintingToken = $state(false)
+  let mintingKey = $state(false)
   let showAddUser = $state(false)
   let showCreateTeam = $state(false)
   let showTotpSetup = $state(false)
@@ -278,6 +282,8 @@
     }
   }
   async function mint() {
+    if (mintingToken) return
+    mintingToken = true
     try {
       const r = await api.createToken(tokenName.trim() || 'API token')
       minted = { name: r.token.name, secret: r.secret }
@@ -287,6 +293,8 @@
       error = ''
     } catch (e: any) {
       error = e.message
+    } finally {
+      mintingToken = false
     }
   }
   async function geoSave(patch: Parameters<typeof api.updateGeoip>[0]) {
@@ -422,6 +430,8 @@
       .catch((e: any) => (error = e.message))
   }
   async function mintKey() {
+    if (mintingKey) return
+    mintingKey = true
     try {
       const r = await api.createKey(keyName.trim() || 'API key', keyScopes)
       mintedKey = { name: r.key.name, secret: r.secret }
@@ -431,6 +441,8 @@
       error = ''
     } catch (e: any) {
       error = e.message
+    } finally {
+      mintingKey = false
     }
   }
   async function rotateKey(k: APIKey) {
@@ -1247,7 +1259,7 @@
       {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={() => (showMintToken = false)}>Cancel</Button>
-        <Button type="submit" size="sm">Create MCP token</Button>
+        <Button type="submit" size="sm" disabled={mintingToken}>{mintingToken ? 'Creating…' : 'Create MCP token'}</Button>
       </div>
     </form>
   </Modal>
@@ -1267,7 +1279,7 @@
       {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={() => (showMintKey = false)}>Cancel</Button>
-        <Button type="submit" size="sm">Create API key</Button>
+        <Button type="submit" size="sm" disabled={mintingKey}>{mintingKey ? 'Creating…' : 'Create API key'}</Button>
       </div>
     </form>
   </Modal>
