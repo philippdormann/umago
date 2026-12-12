@@ -20,6 +20,16 @@ jobs:
   go:
     name: Go
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: umago_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d umago_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -31,6 +41,11 @@ jobs:
         run: go vet ./...
       - name: Test
         working-directory: server
+        env:
+          # Runs the Postgres analytics integration test (migrations,
+          # entry/exit rollups, funnel CASE, event_data joins) against
+          # the service container instead of skipping it.
+          UMAGO_TEST_POSTGRES: postgres://postgres:postgres@localhost:5432/umago_test?sslmode=disable
         run: go test -race ./...
       - name: Govulncheck
         working-directory: server
