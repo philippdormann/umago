@@ -294,6 +294,47 @@ func (w *Writer) write(batch []Event) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Resolve visit ids here, once per distinct visitor in the batch,
+	// instead of a synchronous SELECT+UPSERT per hit on the request
+	// path. Events that arrive with a visit id (imports, tests) keep it.
+	type visitState struct {
+		id   string
+		last time.Time
+	}
+	visits := map[[2]string]*visitState{}
+	for i := range batch {
+		e := &batch[i]
+		if e.Visitor == "" || e.VisitID != "" {
+			continue
+		}
+		k := [2]string{e.SiteID, e.Visitor}
+		st, ok := visits[k]
+		if !ok {
+			st = &visitState{}
+			var last string
+			err := tx.QueryRowContext(ctx, `SELECT visit_id, last_at FROM visits WHERE site_id = ? AND visitor = ?`, e.SiteID, e.Visitor).Scan(&st.id, &last)
+			if err == nil && st.id != "" {
+				if t, perr := ids.Parse(last); perr == nil {
+					st.last = t
+				}
+			}
+			visits[k] = st
+		}
+		if st.id == "" || e.At.Sub(st.last) >= VisitTimeout {
+			st.id = ids.New("vst")
+			st.last = e.At
+			at := ids.Format(e.At)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO visits (site_id, visitor, visit_id, started_at, last_at) VALUES (?,?,?,?,?)
+				ON CONFLICT(site_id, visitor) DO UPDATE SET visit_id = excluded.visit_id, started_at = excluded.started_at, last_at = excluded.last_at`,
+				e.SiteID, e.Visitor, st.id, at, at); err != nil {
+				return err
+			}
+		}
+		e.VisitID = st.id
+		if e.At.After(st.last) {
+			st.last = e.At
+		}
+	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO events (site_id, ts, kind, name, path, ref_host, country, device, browser, os, region, utm_source, utm_medium, utm_campaign, utm_content, utm_term, gclid, fbclid, msclkid, ttclid, li_fat_id, twclid, channel, language, title, hostname, tag, visitor, visit_id, distinct_id, lcp, inp, cls, fcp, ttfb)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
 	if err != nil {

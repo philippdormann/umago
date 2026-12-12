@@ -658,11 +658,8 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 	// per hit.
 	ua := events.CapString(r.UserAgent(), 512)
 	visitor := events.VisitorHash(salt, site.ID, ip, ua)
-	visit, err := events.Visit(ctx, s.DB, site.ID, visitor, now)
-	if err != nil {
-		s.Log.Error("collect.visit_failed", "error", err.Error())
-		return
-	}
+	// No database work on the request path: the visit id is resolved
+	// by the writer from (site, visitor) inside its batch transaction.
 	// Cap derived fields too: they persist into 365-day rollups as keys,
 	// and a long subdomain/referrer would otherwise survive verbatim.
 	refHost := events.CapString(enrich.Referrer(in.Referrer, site.Domain), 200)
@@ -685,7 +682,7 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 		UTMSrc: utmSrc, UTMMed: utmMed, UTMCamp: utmCamp, UTMCont: utmCont, UTMTerm: utmTerm,
 		Gclid: ads.Gclid, Fbclid: ads.Fbclid, Msclkid: ads.Msclkid, Ttclid: ads.Ttclid, LiFatID: ads.LiFatID, Twclid: ads.Twclid,
 		Channel:  enrich.ChannelWithAds(refHost, utmSrc, utmMed, ads),
-		Language: lang, Title: title, Visitor: visitor, VisitID: visit,
+		Language: lang, Title: title, Visitor: visitor,
 		DistinctID: events.DistinctID(in.ID),
 		Raw:        raw,
 	}

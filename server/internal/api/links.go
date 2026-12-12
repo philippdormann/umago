@@ -80,28 +80,25 @@ func (s *Server) click(w http.ResponseWriter, r *http.Request, kind string) {
 		// Bots follow links too; count the click but keep it simple.
 	} else {
 		visitor := events.VisitorHash(salt, site.ID, s.clientIP(r), uaStr)
-		visit, verr := events.Visit(r.Context(), s.DB, site.ID, visitor, now)
-		if verr == nil {
-			refHost := enrich.Referrer(r.Referer(), site.Domain)
-			country := enrich.Country(r.Header, "")
-			region := ""
-			if s.GeoIP != nil && enrich.HeaderCountry(r.Header) == "" {
-				if c, city, ok := s.GeoIP.Lookup(r.Context(), s.clientIP(r)); ok {
-					country = c
-					region = city
-				}
+		refHost := enrich.Referrer(r.Referer(), site.Domain)
+		country := enrich.Country(r.Header, "")
+		region := ""
+		if s.GeoIP != nil && enrich.HeaderCountry(r.Header) == "" {
+			if c, city, ok := s.GeoIP.Lookup(r.Context(), s.clientIP(r)); ok {
+				country = c
+				region = city
 			}
-			evKind := events.KindLink
-			if kind == links.KindPixel {
-				evKind = events.KindPixel
-			}
-			s.Writer.Enqueue(events.Event{
-				SiteID: site.ID, At: now, Kind: evKind, Name: l.Slug, Path: r.URL.Path,
-				RefHost: refHost, Country: country, Region: region, Device: ua.Device,
-				Browser: ua.Browser, OS: ua.OS, Channel: enrich.Channel(refHost, "", ""),
-				Visitor: visitor, VisitID: visit,
-			})
 		}
+		evKind := events.KindLink
+		if kind == links.KindPixel {
+			evKind = events.KindPixel
+		}
+		s.Writer.Enqueue(events.Event{
+			SiteID: site.ID, At: now, Kind: evKind, Name: l.Slug, Path: r.URL.Path,
+			RefHost: refHost, Country: country, Region: region, Device: ua.Device,
+			Browser: ua.Browser, OS: ua.OS, Channel: enrich.Channel(refHost, "", ""),
+			Visitor: visitor,
+		})
 	}
 	if kind == links.KindPixel {
 		w.Header().Set("Content-Type", "image/gif")
