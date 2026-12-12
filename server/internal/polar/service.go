@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/philippdormann/umago/server/internal/enrich"
@@ -28,6 +29,10 @@ type Service struct {
 	// Domain resolves a site id to its domain, so attribution referrers
 	// are normalised the same way page views are.
 	Domain func(ctx context.Context, siteID string) string
+
+	// syncing holds site ids with a detached sync in flight, so repeated
+	// Connect clicks cannot stack duplicate pulls.
+	syncing sync.Map
 }
 
 // NewService returns a Service.
@@ -158,6 +163,10 @@ func (s *Service) pull(ctx context.Context, c Connection, domain string) error {
 }
 
 func (s *Service) syncDetached(siteID string) {
+	if _, loaded := s.syncing.LoadOrStore(siteID, struct{}{}); loaded {
+		return
+	}
+	defer s.syncing.Delete(siteID)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	c, err := s.Store.Get(ctx, siteID)

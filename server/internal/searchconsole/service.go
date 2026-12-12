@@ -21,6 +21,8 @@ type Service struct {
 
 	mu     sync.Mutex
 	states map[string]pending
+	// syncing holds site ids with a detached sync in flight.
+	syncing map[string]bool
 }
 
 type pending struct {
@@ -245,6 +247,21 @@ func (s *Service) pull(ctx context.Context, c Connection) error {
 }
 
 func (s *Service) syncDetached(siteID string) {
+	s.mu.Lock()
+	if s.syncing == nil {
+		s.syncing = map[string]bool{}
+	}
+	if s.syncing[siteID] {
+		s.mu.Unlock()
+		return
+	}
+	s.syncing[siteID] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.syncing, siteID)
+		s.mu.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	_ = s.Sync(ctx, siteID)

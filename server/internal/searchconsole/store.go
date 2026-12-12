@@ -230,11 +230,21 @@ func (s *Store) MarkSynced(ctx context.Context, siteID string, at time.Time, err
 	return err
 }
 
-// UpsertTerms writes a batch of daily rows in one transaction.
+// upsertChunkSize bounds one transaction (see polar's store).
+const upsertChunkSize = 500
+
+// UpsertTerms writes daily rows in chunked transactions.
 func (s *Store) UpsertTerms(ctx context.Context, siteID string, terms []DayTerm) error {
-	if len(terms) == 0 {
-		return nil
+	for start := 0; start < len(terms); start += upsertChunkSize {
+		end := min(start+upsertChunkSize, len(terms))
+		if err := s.upsertTermsChunk(ctx, siteID, terms[start:end]); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func (s *Store) upsertTermsChunk(ctx context.Context, siteID string, terms []DayTerm) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

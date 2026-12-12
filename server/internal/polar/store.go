@@ -256,11 +256,23 @@ func (s *Store) MarkSynced(ctx context.Context, siteID string, at time.Time, err
 	return err
 }
 
-// UpsertOrders writes a batch of orders in one transaction.
+// upsertChunkSize bounds one transaction: a two-year backfill must not
+// hold a single write transaction (and the SQLite writer) for the
+// whole slice.
+const upsertChunkSize = 500
+
+// UpsertOrders writes orders in chunked transactions.
 func (s *Store) UpsertOrders(ctx context.Context, siteID string, orders []Order) error {
-	if len(orders) == 0 {
-		return nil
+	for start := 0; start < len(orders); start += upsertChunkSize {
+		end := min(start+upsertChunkSize, len(orders))
+		if err := s.upsertOrdersChunk(ctx, siteID, orders[start:end]); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func (s *Store) upsertOrdersChunk(ctx context.Context, siteID string, orders []Order) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
