@@ -14,7 +14,7 @@
 
 A tiny, self-hosted web analytics service: visitors, page views, top pages, referrers, countries, devices and simple custom events. Not a product analytics platform.
 
-One Go binary, one database (SQLite by default, Postgres if you prefer), one Docker container. Sites add a cookieless snippet of about 1 KB. Sessions, funnels, journeys and web vitals are built in; there are no cohorts, click heatmaps (the activity heatmap shows when visits happen, not where visitors click) or session replay. No third-party services at runtime: favicons are fetched by Umago itself, the world map ships its own outlines, and brand icons are bundled.
+One Go binary, one database (SQLite by default, Postgres if you prefer), one Docker container. Sites add a cookieless snippet of about 4 KB. Sessions, funnels, journeys and web vitals are built in; there are no cohorts, click heatmaps (the activity heatmap shows when visits happen, not where visitors click) or session replay. No third-party services at runtime: favicons are fetched by Umago itself, the world map ships its own outlines, and brand icons are bundled.
 
 </p>
 
@@ -27,7 +27,7 @@ One Go binary, one database (SQLite by default, Postgres if you prefer), one Doc
 Existing options were either heavy to self-host (large images, Next.js, ClickHouse/Postgres required, lots of dependencies) or cloud-only with per-event pricing. Umago is the small alternative:
 
 - **Small to run.** One Go binary with the Svelte UI embedded, one ~30 MB Docker image idling at under 10 MB. No Next.js, no heavy stack.
-- **SQLite by default, Postgres if you prefer.** No ClickHouse, no mandatory external database. Raw events prune after retention; rollups stay forever.
+- **SQLite by default, Postgres if you prefer.** No ClickHouse, no mandatory external database. Raw events prune after retention; rollups are kept for a year by default (30-3650 days in Settings).
 - **Location on your terms.** Off by default (proxy country header plus browser time zone, regions from the time-zone city; no IPs stored, ever). Opt in to IP-based `country` or `city` detail from DB-IP Lite or MaxMind GeoLite2 when you want it.
 - **Fewer runtime dependencies.** No third-party services at runtime: favicons are fetched by Umago itself, the world map ships its own outlines, brand icons are bundled.
 - **Agent-native and indie-complete.** Read-only [MCP endpoint](#mcp-for-ai-agents) so the agent you already use can answer "how are my sites doing?", plus [Google Search Console](#google-search-terms) terms and [Polar revenue](#revenue-from-polar) next to traffic.
@@ -122,10 +122,10 @@ Per site:
 - **People in the last 30 minutes** with a per-minute strip. The Pages card shows who is online right now: `Pages · N online` in its title and per-page live visitors and views, refreshed every five seconds.
 - **Tabbed cards**: Pages with Entry and Exit; Sources as Referrer, Channel (Direct, Organic Search, Paid Ads, Social, Email, LLM, Referral), Source (`utm_source`, falling back to `?ref=` and `?source=`), Medium, Campaign, Content or Term; Paid ads as `gclid`, `fbclid`, `msclkid`, `ttclid`, `li_fat_id` or `twclid` click ids; Locations as Countries or Regions; Devices as Browsers, OS, Devices or Languages; titles and hosts; logged-in users; Events with per-event property breakdowns. The expand icon beside a title opens the full list with a filter box. Bars grow in when a tab changes.
 - **Sessions**: recent visits with length, pages, events and entry → exit.
-- **People** (linked from the site header): visitors who explicitly called `identify()`, with forever-rollup totals (first/last seen, active days, page views, events, visits), recent raw activity with event properties, per-goal conversions, and weekly first-seen cohort retention (12 week offsets, small-cohort flags, identified share of pageviews). Anonymous visitors are day-salted and never reconstructed across days, so cohorts cover identified users only.
+- **People** (linked from the site header): visitors who explicitly called `identify()`, with behavior-rollup totals, kept for the rollup retention period (first/last seen, active days, page views, events, visits), recent raw activity with event properties, per-goal conversions, and weekly first-seen cohort retention (12 week offsets, small-cohort flags, identified share of pageviews). Anonymous visitors are day-salted and never reconstructed across days, so cohorts cover identified users only.
 - **Web vitals**: LCP/INP/CLS/FCP/TTFB percentiles and slowest paths, once the snippet runs with `data-performance`.
 - **Funnels**: saved page/event step sequences with per-step conversion, evaluated from raw events.
-- **Goals**: saved conversions (a custom event or a page) evaluated over the current range with conversions, converting visitors and conversion rate with a Wilson interval — in the dashboard, email reports, MCP and as notification triggers. Event-goal stats accept `?prop_key=` for a forever-rollup property breakdown (values with event, visitor and identified-user counts).
+- **Goals**: saved conversions (a custom event or a page) evaluated over the current range with conversions, converting visitors and conversion rate with a Wilson interval — in the dashboard, email reports, MCP and as notification triggers. Event-goal stats accept `?prop_key=` for a behavior-rollup property breakdown (kept past raw retention) (values with event, visitor and identified-user counts).
 - **Anomalies**: yesterday (or the last complete hour) compared with the median of the same slot over previous weeks, per total and top breakdown keys. Breaches beyond your thresholds fire notification rules and pin an explanation annotation on the chart. Set one up with an `anomaly` notification trigger (direction up/down/both, minimum deviation and materiality floor).
 - **Journeys**: the paths visits actually take: top page sequences with share of visits, top pages per step, and top step-to-step flows. Pick 2-7 steps per visit and optionally keep only visits starting at one entry page. Reads raw events, so it reaches back exactly as far as retention.
 - **Live**: a 3D globe of visitors from the last five minutes, dots sized by count, arcs flowing from each country to your home country, refreshed every five seconds. Switch to the range map for the whole window.
@@ -252,7 +252,7 @@ Umago speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `/
 | `search_terms` | Google search queries from Search Console with clicks, impressions and position, for connected sites |
 | `goals` | Saved goal conversions over a range: conversions, converting visitors, conversion rate |
 | `anomalies` | Abnormal traffic vs the same slot in previous weeks (daily/hourly, totals + top keys) |
-| `people` | Identified users (`identify()`): list with forever-rollup totals, or one user's profile (totals, recent activity with props, goal hits) |
+| `people` | Identified users (`identify()`): list with behavior-rollup totals, or one user's profile (totals, recent activity with props, goal hits) |
 | `cohorts` | Weekly first-seen cohort retention for identified users (12 offsets, reliability flags, identified pageview share) |
 | `revenue` | Polar revenue: totals, series, revenue per visitor, attributed versus unattributed orders, and revenue by first-touch referrer, source, campaign, landing page, country and product |
 
@@ -359,7 +359,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | GET | `/api/v1/sites/:id/revenue?range=` | admin | Polar revenue: totals, series, breakdowns |
 | GET | `/sites/:id/goals` (?range= evaluates) | admin | List/create goals; `GET /goals/{gid}/stats`, `PUT/DELETE /goals/{gid}` |
 | GET | `/sites/:id/anomalies?window=daily\|hourly` | admin | Anomaly detections vs previous weeks |
-| GET | `/api/v1/sites/:id/people?q=&sort=` | admin | Identified users from forever rollups (`sort=recent\|active\|newest\|longest`) |
+| GET | `/api/v1/sites/:id/people?q=&sort=` | admin | Identified users from the behavior rollups (`sort=recent\|active\|newest\|longest`) |
 | GET | `/api/v1/sites/:id/person?distinct_id=` | admin | One identified user's profile: rollup totals, recent raw activity with props, goal hits |
 | GET | `/api/v1/sites/:id/cohorts` | admin | Weekly cohort retention for identified users |
 | POST | `/sites/:id/anomalies/check` | admin (leader) | Run anomaly alert rules now (409 when not leader) |
@@ -387,7 +387,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_PORT` | `8080` | |
 | `UMAGO_DATABASE_PATH` | `/data/umago.db` | SQLite file (WAL mode, migrations applied on start). Ignored when `UMAGO_DATABASE_URL` is set |
 | `UMAGO_DATABASE_URL` | | Postgres DSN, e.g. `postgres://user:pass@host:5432/umago?sslmode=disable`. When set, Postgres is used instead of SQLite |
-| `UMAGO_RETENTION_DAYS` | `7` | Days of raw events to keep, minimum 2. When set it pins the value; leave unset to manage it from Settings. Rollups are kept forever |
+| `UMAGO_RETENTION_DAYS` | `7` | Days of raw events to keep, minimum 2. When set it pins the value; leave unset to manage it from Settings. Rollups are kept for 365 days by default, configurable in Settings (30-3650 days) |
 | `UMAGO_PROPS_MAX_BYTES` | `8192` | Cap on the JSON property payload of one hit; larger payloads are dropped whole. 1 to 65536 |
 | `UMAGO_PROPS_ALLOWED_KEYS` | | Comma-separated dotted property paths to keep, e.g. `plan,meta.src`. An entry keeps its subtree (`meta` allows `meta.*`). Unset = all keys |
 | `UMAGO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. JSON logs on stdout |
@@ -507,7 +507,7 @@ Umago is designed to avoid personal data rather than to manage it:
   you read `umago.attribution()` and pass it into a Polar checkout.
 - Data stays where you put it (SQLite file or your Postgres). Raw events are
   pruned after the retention window (2–90 days, 7 by default); daily and
-  hourly rollups are kept forever. You can export everything
+  hourly rollups are kept for 365 days by default (30-3650 days in Settings). You can export everything
   (Settings → Data) or wipe a site (site Settings → data reset).
 
 Operator note: put Umago behind HTTPS, make sure your proxy overwrites
