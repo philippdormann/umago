@@ -42,6 +42,11 @@ func parsePage(q url.Values, def, max int) (page, error) {
 		if err != nil {
 			return page{}, errors.New("cursor is invalid")
 		}
+		// Deep offsets still pay the full aggregation/sort before
+		// returning an empty page; bound them like the page size.
+		if off > 100_000 {
+			return page{}, errors.New("cursor is out of range")
+		}
 		p.offset = off
 	}
 	return p, nil
