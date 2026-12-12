@@ -54,7 +54,13 @@ export function isHex(v: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(v)
 }
 
-/** Apply an accent hex to :root. Invalid input restores the default. */
+/** Apply an accent hex to :root. Invalid input restores the default.
+ *  Both theme variants are derived and stored (--*-light / --*-dark); app.css
+ *  binds --up-accent & friends to the variant matching the .dark class.
+ *  Setting the theme-bound names inline instead would shadow the .dark
+ *  rules and freeze them in whichever theme was active when JS last ran —
+ *  and a media-query listener cannot win that race reliably, because
+ *  ModeWatcher flips .dark a frame after the OS change is reported. */
 function applyAccent(hex: string) {
   if (!isHex(hex)) hex = DEFAULT_ACCENT
   const root = document.documentElement.style
@@ -62,16 +68,38 @@ function applyAccent(hex: string) {
   const white: [number, number, number] = [253, 253, 254]
   const ink: [number, number, number] = [26, 27, 37]
   const darkBg: [number, number, number] = [19, 20, 25]
-  const dark = document.documentElement.classList.contains('dark')
-  const bg = dark ? darkBg : white
-  // Text and focus rings get a 4.5:1 shade; lines, dots and arcs only need 3:1.
-  const text = readable(c, bg, dark ? white : ink)
-  root.setProperty('--up-accent', rgbToHex(text))
-  root.setProperty('--up-accent-hover', rgbToHex(mix(text, dark ? white : ink, 0.2)))
-  root.setProperty('--up-accent-line', rgbToHex(readable(c, bg, dark ? white : ink, 3)))
-  root.setProperty('--up-accent-tint', rgbToHex(dark ? mix(c, darkBg, 0.72) : mix(c, white, 0.78)))
-  root.setProperty('--up-operational', rgbToHex(dark ? mix(c, darkBg, 0.55) : mix(c, white, 0.6)))
-  root.setProperty('--up-operational-strong', rgbToHex(dark ? mix(c, white, 0.15) : readable(mix(c, white, 0.2), bg, ink)))
+  const family = (dark: boolean) => {
+    const bg = dark ? darkBg : white
+    // Text and focus rings get a 4.5:1 shade; lines, dots and arcs only need 3:1.
+    const text = readable(c, bg, dark ? white : ink)
+    return {
+      accent: rgbToHex(text),
+      hover: rgbToHex(mix(text, dark ? white : ink, 0.2)),
+      line: rgbToHex(readable(c, bg, dark ? white : ink, 3)),
+      tint: rgbToHex(dark ? mix(c, darkBg, 0.72) : mix(c, white, 0.78)),
+      operational: rgbToHex(dark ? mix(c, darkBg, 0.55) : mix(c, white, 0.6)),
+      operationalStrong: rgbToHex(dark ? mix(c, white, 0.15) : readable(mix(c, white, 0.2), bg, ink)),
+    }
+  }
+  const light = family(false)
+  const dark = family(true)
+  root.setProperty('--up-accent-light', light.accent)
+  root.setProperty('--up-accent-dark', dark.accent)
+  root.setProperty('--up-accent-hover-light', light.hover)
+  root.setProperty('--up-accent-hover-dark', dark.hover)
+  root.setProperty('--up-accent-line-light', light.line)
+  root.setProperty('--up-accent-line-dark', dark.line)
+  root.setProperty('--up-accent-tint-light', light.tint)
+  root.setProperty('--up-accent-tint-dark', dark.tint)
+  root.setProperty('--up-operational-light', light.operational)
+  root.setProperty('--up-operational-dark', dark.operational)
+  root.setProperty('--up-operational-strong-light', light.operationalStrong)
+  root.setProperty('--up-operational-strong-dark', dark.operationalStrong)
+  // An inline theme-bound name from an older build in this same page
+  // session (e.g. after HMR) would outrank the .dark binding; clear them.
+  for (const name of ['--up-accent', '--up-accent-hover', '--up-accent-line', '--up-accent-tint', '--up-operational', '--up-operational-strong']) {
+    root.removeProperty(name)
+  }
 }
 
 // Two layers: the account-wide accent, and the per-site colour that replaces
@@ -93,10 +121,5 @@ export function setBaseAccent(hex: string) {
 /** Set the per-site accent, or '' to fall back to the account-wide one. */
 export function setAccentOverride(hex: string) {
   override = isHex(hex) ? hex : ''
-  render()
-}
-
-/** Re-derive the tint family, e.g. after the light/dark theme flips. */
-export function refreshAccent() {
   render()
 }

@@ -7,7 +7,7 @@
   import Site from './pages/Site.svelte'
   import Settings from './pages/Settings.svelte'
   import Share from './pages/Share.svelte'
-  import { refreshAccent, setBaseAccent } from './lib/accent'
+  import { setBaseAccent } from './lib/accent'
   import { setScriptName } from './lib/script.svelte'
   import ConfirmHost from './lib/ui/ConfirmHost.svelte'
   import ToastHost from './lib/ui/ToastHost.svelte'
@@ -19,7 +19,10 @@
   let needsLogin = $state<boolean | null>(null)
   let title = $state('Umago')
 
-  // Accent and title are public so the login screen matches too.
+  // Accent and title are public so the login screen matches too. The accent
+  // needs no re-derivation on an OS theme flip: accent.ts stores both theme
+  // variants and app.css binds them to the .dark class (see accent.ts for
+  // why recomputing from a media-query listener raced ModeWatcher).
   $effect(() => {
     api
       .theme()
@@ -29,14 +32,6 @@
         title = t.title || 'Umago'
       })
       .catch(() => {})
-    // Re-derive the tint family when the OS theme flips, keeping whichever
-    // accent is in force (a site's override outranks the account-wide one).
-    const mq = matchMedia('(prefers-color-scheme: dark)')
-    const redo = () => refreshAccent()
-    mq.addEventListener('change', redo)
-    return () => {
-      mq.removeEventListener('change', redo)
-    }
   })
 
   async function boot() {

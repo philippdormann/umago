@@ -24,12 +24,20 @@
   --up-border-control: #E4E6EE;
   --up-control-border: #8E90A0;
   --up-divider-on-dark: rgba(253, 253, 254, 0.12);
-  --up-accent: #666CBC;
-  --up-accent-hover: #575B9E;
-  --up-accent-line: #7C83E8;
-  --up-accent-tint: #EEF0FB;
-  --up-operational: #DBDFF8;
-  --up-operational-strong: #64689D;
+  /* Accent family: accent.ts derives a light and a dark variant (each
+     contrast-adjusted for its theme) and sets them inline as
+     --*-light / --*-dark. These bindings pick the variant matching the
+     .dark class, so when ModeWatcher flips .dark on an OS theme change
+     every accent-derived surface (muted/secondary backgrounds included)
+     updates in the same style recalculation. Setting the theme-bound
+     names inline from JS froze them in the previous theme. */
+  --up-accent: var(--up-accent-light, #666CBC);
+  --up-accent-hover: var(--up-accent-hover-light, #575B9E);
+  --up-accent-line: var(--up-accent-line-light, #7C83E8);
+  --up-accent-tint: var(--up-accent-tint-light, #EEF0FB);
+  --up-operational: var(--up-operational-light, #DBDFF8);
+  --up-operational-strong: var(--up-operational-strong-light, #64689D);
+  color-scheme: light;
   --up-degraded: #F5B266;
   --up-degraded-strong: #8A5A0F;
   --up-outage: #9B7BEA;
@@ -121,9 +129,12 @@
   --up-border-hairline: #1F2027;
   --up-border-control: #2B2C36;
   --up-control-border: #646674;
-  --up-accent-tint: #23253A;
-  --up-operational: #2E3150;
-  --up-operational-strong: #8F95E0;
+  --up-accent: var(--up-accent-dark, #666CBC);
+  --up-accent-hover: var(--up-accent-hover-dark, #575B9E);
+  --up-accent-line: var(--up-accent-line-dark, #7C83E8);
+  --up-accent-tint: var(--up-accent-tint-dark, #23253A);
+  --up-operational: var(--up-operational-dark, #2E3150);
+  --up-operational-strong: var(--up-operational-strong-dark, #8F95E0);
   --up-degraded-strong: #F5B266;
   --up-outage-strong: #B79CF2;
   --up-nodata: #1C1D24;

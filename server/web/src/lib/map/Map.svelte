@@ -44,11 +44,11 @@
 
   onMount(() => {
     theme = readTheme()
+    // The class observer is authoritative: it fires after ModeWatcher has
+    // actually flipped .dark. A prefers-color-scheme listener would read
+    // the stale class first (ModeWatcher applies the flip a frame later).
     const observer = new MutationObserver(() => (theme = readTheme()))
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
-    const mq = matchMedia('(prefers-color-scheme: dark)')
-    const onMq = () => (theme = readTheme())
-    mq.addEventListener('change', onMq)
 
     const instance = new MapLibreGL.Map({
       container,
@@ -72,7 +72,6 @@
     return () => {
       ro.disconnect()
       observer.disconnect()
-      mq.removeEventListener('change', onMq)
       instance.remove()
       map = null
       isLoaded = false
