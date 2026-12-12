@@ -33,6 +33,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 		Role     string `json:"role"`
+		Email    string `json:"email"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -41,6 +42,10 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	if in.Email != "" {
+		_, _ = s.DB.ExecContext(r.Context(), `UPDATE users SET email = ? WHERE id = ?`, in.Email, u.ID)
+		u.Email = in.Email
 	}
 	writeJSON(w, http.StatusCreated, u)
 }
@@ -52,6 +57,8 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Role     *string `json:"role"`
 		Password *string `json:"password"`
+		Disabled *bool   `json:"disabled"`
+		Email    *string `json:"email"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -63,11 +70,30 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	passwordChanged := false
 	if in.Password != nil {
 		if err := s.Users.SetPassword(r.Context(), uid, *in.Password); err != nil {
 			s.fail(w, err)
 			return
 		}
+		passwordChanged = true
+	}
+	if in.Disabled != nil {
+		if err := s.Users.SetDisabled(r.Context(), uid, *in.Disabled); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	if in.Email != nil {
+		if _, err := s.DB.ExecContext(r.Context(), `UPDATE users SET email = ? WHERE id = ?`, *in.Email, uid); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	// Password changes and disabling kill live sessions everywhere (the
+	// shared store is authoritative; Admin clears this replica's cache).
+	if passwordChanged || (in.Disabled != nil && *in.Disabled) {
+		_ = s.Admin.RevokeUserSessions(r.Context(), uid, "")
 	}
 	u, err := s.Users.Get(r.Context(), uid)
 	if err != nil {

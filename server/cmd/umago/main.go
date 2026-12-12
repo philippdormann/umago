@@ -11,10 +11,12 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/philippdormann/umago/server/internal/annotations"
+	"github.com/philippdormann/umago/server/internal/anomalies"
 	"github.com/philippdormann/umago/server/internal/api"
 	"github.com/philippdormann/umago/server/internal/auth"
 	"github.com/philippdormann/umago/server/internal/config"
@@ -23,12 +25,16 @@ import (
 	"github.com/philippdormann/umago/server/internal/favicons"
 	"github.com/philippdormann/umago/server/internal/funnels"
 	"github.com/philippdormann/umago/server/internal/geoip"
+	"github.com/philippdormann/umago/server/internal/goals"
 	"github.com/philippdormann/umago/server/internal/ids"
 	"github.com/philippdormann/umago/server/internal/imports"
 	"github.com/philippdormann/umago/server/internal/journeys"
+	"github.com/philippdormann/umago/server/internal/leader"
 	"github.com/philippdormann/umago/server/internal/links"
 	"github.com/philippdormann/umago/server/internal/mail"
 	"github.com/philippdormann/umago/server/internal/notifications"
+	"github.com/philippdormann/umago/server/internal/oidc"
+	"github.com/philippdormann/umago/server/internal/passkeys"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
@@ -102,8 +108,23 @@ func run() error {
 	}
 	notificationStore := notifications.New(db, box)
 	notificationStore.AllowPrivateTargets = cfg.NotificationsAllowPrivateTargets
+	notificationStore.RequireEncryption = true
 	notifier := notifications.NewDispatcher(notificationStore, log)
+	detector := anomalies.New(db)
+	notifier.Detector = detector
+	annotationStore := annotations.New(db)
+	notifier.Annotate = func(actx context.Context, siteID string, at time.Time, text, color string) {
+		if len(text) > 500 {
+			text = text[:500]
+		}
+		if _, err := annotationStore.Create(actx, siteID, annotations.CreateInput{
+			Ts: ids.Format(at), Text: text, Color: color,
+		}); err != nil {
+			log.Warn("anomaly.annotation_failed", "site", siteID, "error", err.Error())
+		}
+	}
 	googleStore := searchconsole.NewStore(db, box)
+	googleStore.RequireEncryption = true
 	if box != nil {
 		if err := googleStore.SealAll(ctx); err != nil {
 			return fmt.Errorf("encrypt stored google tokens: %w", err)
@@ -117,6 +138,7 @@ func run() error {
 		}
 	}
 	polarStore := polar.NewStore(db, box)
+	polarStore.RequireEncryption = true
 	if box != nil {
 		if err := polarStore.SealAll(ctx); err != nil {
 			return fmt.Errorf("encrypt stored polar credentials: %w", err)
@@ -144,15 +166,82 @@ func run() error {
 	}
 	mailStore := mail.New(db, mail.Config{Host: cfg.SMTPHost, From: cfg.SMTPFrom, Location: reportLoc, Log: log}, mailSender)
 
+	geoStore := geoip.New(db, log)
+	geoStore.Box = box
+
+	// Leader election: one replica (Postgres by default) runs rollups,
+	// pruning, mail and provider syncs; all replicas ingest and serve.
+	var lease *leader.Lease
+	if cfg.LeaderElection {
+		lease = leader.New(db, cfg.InstanceID)
+		go lease.Run(ctx)
+		log.Info("leader.election_enabled", "instance", lease.Holder(), "database", dbName)
+	}
+	instanceID := cfg.InstanceID
+	if lease != nil {
+		instanceID = lease.Holder()
+	}
+
+	// Passkeys: build now when the RP id is resolvable (explicit config
+	// or a BaseURL); otherwise the API builds a per-request store from
+	// the request host.
+	var pkStore *passkeys.Store
+	{
+		rpID := cfg.WebAuthnRPID
+		origins := cfg.WebAuthnOrigins
+		if cfg.BaseURL != "" {
+			if len(origins) == 0 {
+				origins = []string{cfg.BaseURL}
+			}
+			if rpID == "" {
+				rpID = baseURLHost(cfg.BaseURL)
+			}
+		}
+		if rpID != "" {
+			if pk, err := passkeys.New(db, rpID, cfg.WebAuthnRPName, origins); err == nil {
+				pkStore = pk
+			} else {
+				log.Warn("webauthn.unavailable", "error", err.Error())
+			}
+		}
+	}
+	// OIDC client: build now when the redirect URI is resolvable.
+	var oidcClient *oidc.Client
+	{
+		redirect := cfg.OIDCRedirectURL
+		if redirect == "" && cfg.BaseURL != "" {
+			redirect = cfg.BaseURL + "/api/v1/auth/oidc/callback"
+		}
+		if cfg.OIDCIssuer != "" && redirect != "" {
+			c := oidc.New(oidc.Config{
+				Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
+				RedirectURL: redirect, Scopes: cfg.OIDCScope, GroupClaim: cfg.OIDCGroupClaim,
+			})
+			if c.Enabled() {
+				oidcClient = c
+				log.Info("oidc.enabled", "issuer", cfg.OIDCIssuer)
+			}
+		}
+	}
+
 	srv := &api.Server{
 		DB: db, Log: log, Sites: siteStore, Settings: st, Writer: writer, Stats: stats.New(db), Mail: mailStore,
 		Favicons: fetcher, Admin: admin, Web: web.Handler(), TrustProxy: cfg.TrustProxy, MCPToken: cfg.MCPToken,
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db), Segments: segments.New(db),
-		GeoIP: geoip.New(db, log), Annotations: annotations.New(db),
+		GeoIP: geoStore, Annotations: annotationStore,
 		Users: accounts, Keys: users.NewKeyStore(db), RetentionDays: cfg.RetentionDays, RetentionFromEnv: cfg.RetentionDaysSet, StartedAt: time.Now(), DatabasePath: cfg.DatabasePath, Google: google, Polar: polarSvc,
 		Notifications: notifier,
 		ScriptNames:   cfg.ScriptNames,
 		PropsOptions:  propsOptions(cfg),
+		Leader:        lease, InstanceID: instanceID, MetricsToken: cfg.MetricsToken,
+		Goals: goals.New(db), Anomalies: detector,
+		Passkeys: pkStore, WebAuthnRPID: cfg.WebAuthnRPID, WebAuthnRPName: cfg.WebAuthnRPName, WebAuthnOrigins: cfg.WebAuthnOrigins,
+		BaseURL: cfg.BaseURL,
+		OIDC:    oidcClient, OIDCIssuer: cfg.OIDCIssuer, OIDCClientID: cfg.OIDCClientID, OIDCClientSecret: cfg.OIDCClientSecret,
+		OIDCRedirectURL: cfg.OIDCRedirectURL, OIDCScope: cfg.OIDCScope, OIDCAutoCreate: cfg.OIDCAutoCreate,
+		OIDCDefaultRole: cfg.OIDCDefaultRole, OIDCGroupClaim: cfg.OIDCGroupClaim,
+		OIDCAdminGroups: cfg.OIDCAdminGroups, OIDCMemberGroups: cfg.OIDCMemberGroups, OIDCSyncTeams: cfg.OIDCSyncTeams,
+		RequireEncryption: true, EncryptionAvailable: box != nil,
 	}
 	// Enrichment (user-agent parsing, bot dropping, GeoIP) runs in the
 	// writer's flush loop, off the ingest path. It must be hooked up before
@@ -171,9 +260,9 @@ func run() error {
 	writer.Start(ctx)
 	notifier.Start(ctx)
 
-	go maintenance(ctx, log, db, siteStore, st, fetcher, cfg, mailStore, notifier)
-	go searchConsoleSync(ctx, google)
-	go polarSync(ctx, polarSvc)
+	go maintenance(ctx, log, db, siteStore, st, fetcher, cfg, mailStore, notifier, lease)
+	go searchConsoleSync(ctx, google, lease)
+	go polarSync(ctx, polarSvc, lease)
 
 	httpServer := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.Port)),
@@ -208,18 +297,28 @@ func run() error {
 
 // maintenance rolls up every minute, prunes raw events hourly and refreshes
 // site favicons weekly.
-func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *sites.Store, st *settings.Store, fetcher *favicons.Fetcher, cfg config.Config, mailStore *mail.Store, notifier *notifications.Dispatcher) {
+func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *sites.Store, st *settings.Store, fetcher *favicons.Fetcher, cfg config.Config, mailStore *mail.Store, notifier *notifications.Dispatcher, lease *leader.Lease) {
+	isLeader := func() bool { return lease == nil || lease.IsLeader() }
 	roll := func() {
+		if !isLeader() {
+			return
+		}
 		if err := rollup.Run(ctx, db, log, time.Now()); err != nil && ctx.Err() == nil {
 			log.Error("rollup.failed", "error", err.Error())
 		}
-		// Traffic rules read rollups, so they are checked only after a
-		// rebuild and never on the ingest path.
+		// Traffic and anomaly rules read rollups, so they are checked
+		// only after a rebuild and never on the ingest path.
 		if err := notifier.CheckRollups(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			log.Warn("notification.rollup_check_failed", "error", err.Error())
 		}
+		if err := notifier.CheckAnomalies(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			log.Warn("notification.anomaly_check_failed", "error", err.Error())
+		}
 	}
 	prune := func() {
+		if !isLeader() {
+			return
+		}
 		days, rollupDays := cfg.RetentionDays, settings.DefaultRollupRetentionDays
 		if g, err := st.General(ctx, cfg.RetentionDays, cfg.RetentionDaysSet); err == nil {
 			days, rollupDays = g.RetentionDays, g.RollupRetentionDays
@@ -260,7 +359,9 @@ func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *si
 	}
 	roll()
 	prune()
-	mailTick(ctx, log, mailStore)
+	if isLeader() {
+		mailTick(ctx, log, mailStore)
+	}
 	rt := time.NewTicker(time.Minute)
 	pt := time.NewTicker(time.Hour)
 	defer rt.Stop()
@@ -271,7 +372,9 @@ func maintenance(ctx context.Context, log *slog.Logger, db *sqlDB, siteStore *si
 			return
 		case <-rt.C:
 			roll()
-			mailTick(ctx, log, mailStore)
+			if isLeader() {
+				mailTick(ctx, log, mailStore)
+			}
 		case <-pt.C:
 			prune()
 		}
@@ -297,16 +400,21 @@ type sqlDB = database.DB
 
 // polarSync reconciles orders for every connected site once a day, so
 // refunds and missed webhooks are picked up.
-func polarSync(ctx context.Context, svc *polar.Service) {
+func polarSync(ctx context.Context, svc *polar.Service, lease *leader.Lease) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
-	svc.SyncStale(ctx, 20*time.Hour)
+	sync := func() {
+		if lease == nil || lease.IsLeader() {
+			svc.SyncStale(ctx, 20*time.Hour)
+		}
+	}
+	sync()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			svc.SyncStale(ctx, 20*time.Hour)
+			sync()
 		}
 	}
 }
@@ -314,21 +422,39 @@ func polarSync(ctx context.Context, svc *polar.Service) {
 // searchConsoleSync pulls search terms for every connected site once a day.
 // Google's data trails by a few days, so the cadence is checked hourly but
 // each site is refreshed only when its last pull is over 20 hours old.
-func searchConsoleSync(ctx context.Context, google *searchconsole.Service) {
+func searchConsoleSync(ctx context.Context, google *searchconsole.Service, lease *leader.Lease) {
 	if !google.Configured() {
 		return
 	}
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
-	google.SyncStale(ctx, 20*time.Hour)
+	sync := func() {
+		if lease == nil || lease.IsLeader() {
+			google.SyncStale(ctx, 20*time.Hour)
+		}
+	}
+	sync()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			google.SyncStale(ctx, 20*time.Hour)
+			sync()
 		}
 	}
+}
+
+func baseURLHost(base string) string {
+	u := base
+	u = strings.TrimPrefix(u, "https://")
+	u = strings.TrimPrefix(u, "http://")
+	if i := strings.Index(u, "/"); i >= 0 {
+		u = u[:i]
+	}
+	if i := strings.LastIndex(u, ":"); i > 0 {
+		u = u[:i]
+	}
+	return u
 }
 
 // propsOptions carries the operator's configured props limits into the

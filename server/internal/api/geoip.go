@@ -32,6 +32,10 @@ func (s *Server) geoipUpdate(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	if s.RequireEncryption && !s.EncryptionAvailable && in.MaxMindKey != nil && *in.MaxMindKey != "" {
+		writeError(w, http.StatusUnprocessableEntity, "encryption_key_required", "UMAGO_ENCRYPTION_KEY is required before storing a MaxMind license key")
+		return
+	}
 	c, err := s.GeoIP.Apply(r.Context(), in)
 	if err != nil {
 		s.geoipFail(w, err)

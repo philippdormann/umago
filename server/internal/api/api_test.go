@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/philippdormann/umago/server/internal/annotations"
+	"github.com/philippdormann/umago/server/internal/anomalies"
 	"github.com/philippdormann/umago/server/internal/auth"
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/events"
 	"github.com/philippdormann/umago/server/internal/favicons"
 	"github.com/philippdormann/umago/server/internal/funnels"
 	"github.com/philippdormann/umago/server/internal/geoip"
+	"github.com/philippdormann/umago/server/internal/goals"
 	"github.com/philippdormann/umago/server/internal/imports"
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/links"
@@ -57,6 +59,9 @@ func newServer(t *testing.T, user, pass string) *Server {
 		Stats: stats.New(db), Favicons: favicons.New(db), Admin: auth.NewAdmin(user, pass, auth.NewSessionStore(db)),
 		Tokens: tokens.New(db), Links: links.New(db), Funnels: funnels.New(db), Journeys: journeys.New(db), Segments: segments.New(db), RetentionDays: 7,
 		Annotations:   annotations.New(db),
+		Goals:         goals.New(db),
+		Anomalies:     anomalies.New(db),
+		MetricsToken:  "test-metrics-token-0123456789",
 		GeoIP:         geoip.New(db, log),
 		Google:        searchconsole.NewService(searchconsole.NewStore(db, nil), searchconsole.NewClient("", ""), log),
 		Polar:         polar.NewService(polar.NewStore(db, nil), polar.NewClient(), log),

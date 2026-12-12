@@ -20,6 +20,13 @@ type identity struct {
 	global bool
 	// write allows non-GET methods.
 	write bool
+	// isAdmin unlocks global-admin write endpoints (users, keys, ...).
+	// Env admins, global-admin users, and API keys carrying the admin
+	// scope qualify; read/write keys and MCP tokens do not.
+	isAdmin bool
+	// mcpToken marks read-only MCP/env tokens: they may read analytics
+	// but never the admin surface (users, keys, settings writes...).
+	mcpToken bool
 	// share pins a public share link to its site, skipping team checks.
 	share bool
 }
@@ -36,15 +43,28 @@ func (s *Server) identify(r *http.Request) (identity, bool) {
 	if tok := bearer(r); tok != "" {
 		if s.Keys != nil {
 			if k, ok := s.Keys.Authenticate(r.Context(), tok); ok {
-				return identity{username: k.Name, role: users.RoleAdmin, global: true, write: k.Scopes == users.ScopeReadWrite || r.Method == http.MethodGet}, true
+				// Legacy stored scopes "read,write" mean write; the
+				// admin scope additionally unlocks admin endpoints.
+				id := identity{username: k.Name, global: true}
+				if k.HasScope("write") {
+					id.write = true
+				}
+				if k.HasScope("admin") {
+					id.isAdmin, id.role, id.write = true, users.RoleAdmin, true
+				} else if id.write {
+					id.role = users.RoleMember
+				} else {
+					id.role = users.RoleViewer
+				}
+				return id, true
 			}
 		}
 		if s.MCPToken != "" && auth.Equal(auth.Hash(tok), auth.Hash(s.MCPToken)) {
-			return identity{global: true, write: r.Method == http.MethodGet}, true
+			return identity{global: true, mcpToken: true, write: r.Method == http.MethodGet}, true
 		}
 		if s.Tokens != nil {
 			if _, ok := s.Tokens.Authenticate(r.Context(), tok); ok {
-				return identity{global: true, write: r.Method == http.MethodGet}, true
+				return identity{global: true, mcpToken: true, write: r.Method == http.MethodGet}, true
 			}
 		}
 		return identity{}, false
@@ -57,6 +77,7 @@ func (s *Server) identify(r *http.Request) (identity, bool) {
 	if sess.EnvAdmin || sess.Role == users.RoleAdmin {
 		id.global = true
 		id.write = true
+		id.isAdmin = true
 		return id, true
 	}
 	// Members read and write; viewers read. Team scoping happens per site.
@@ -103,7 +124,11 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (identity,
 		writeError(w, http.StatusUnauthorized, "login_required", "sign in to Umago")
 		return identity{}, false
 	}
-	if !id.global || (!id.envAdmin && id.role != users.RoleAdmin) {
+	if !id.global || id.mcpToken {
+		writeError(w, http.StatusForbidden, "forbidden", "admins only")
+		return identity{}, false
+	}
+	if r.Method != http.MethodGet && !id.isAdmin {
 		writeError(w, http.StatusForbidden, "forbidden", "admins only")
 		return identity{}, false
 	}

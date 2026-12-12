@@ -21,18 +21,23 @@ import (
 	"time"
 
 	"github.com/philippdormann/umago/server/internal/annotations"
+	"github.com/philippdormann/umago/server/internal/anomalies"
 	"github.com/philippdormann/umago/server/internal/auth"
 	"github.com/philippdormann/umago/server/internal/enrich"
 	"github.com/philippdormann/umago/server/internal/events"
 	"github.com/philippdormann/umago/server/internal/favicons"
 	"github.com/philippdormann/umago/server/internal/funnels"
 	"github.com/philippdormann/umago/server/internal/geoip"
+	"github.com/philippdormann/umago/server/internal/goals"
 	"github.com/philippdormann/umago/server/internal/imports"
 	"github.com/philippdormann/umago/server/internal/journeys"
+	"github.com/philippdormann/umago/server/internal/leader"
 	"github.com/philippdormann/umago/server/internal/links"
 	"github.com/philippdormann/umago/server/internal/mail"
 	"github.com/philippdormann/umago/server/internal/mcp"
 	"github.com/philippdormann/umago/server/internal/notifications"
+	"github.com/philippdormann/umago/server/internal/oidc"
+	"github.com/philippdormann/umago/server/internal/passkeys"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
@@ -107,9 +112,51 @@ type Server struct {
 	// once.
 	ScriptNames []string
 
+	// HA / observability wiring (set by the entrypoint; nil/zero keeps
+	// single-instance behaviour for tests).
+	Leader       *leader.Lease
+	InstanceID   string
+	MetricsToken string
+	// lastRollAt is also reported by /metrics as rollup age.
+	metrics httpMetrics
+
+	// Goals and anomaly detection.
+	Goals     *goals.Store
+	Anomalies *anomalies.Detector
+
+	// Passkeys + OIDC. Passkeys may be nil when RP config is only
+	// resolvable per-request; WebAuthn* fields then build a store on the
+	// fly. OIDC may be nil when the redirect URL is only resolvable
+	// per-request; OIDC* fields then build a client on the fly.
+	Passkeys         *passkeys.Store
+	WebAuthnRPID     string
+	WebAuthnRPName   string
+	WebAuthnOrigins  []string
+	BaseURL          string
+	OIDC             *oidc.Client
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
+	OIDCRedirectURL  string
+	OIDCScope        string
+	OIDCAutoCreate   bool
+	OIDCDefaultRole  string
+	OIDCGroupClaim   string
+	OIDCAdminGroups  []string
+	OIDCMemberGroups []string
+	OIDCSyncTeams    bool
+	// RequireEncryption makes secret-storing handlers refuse writes when
+	// no encryption box is wired (set by the entrypoint).
+	RequireEncryption   bool
+	EncryptionAvailable bool
+
 	rollMu   sync.Mutex
 	lastRoll time.Time
 }
+
+// isLeader reports whether this replica runs background work. A nil lease
+// (single-instance tests) counts as leader.
+func (s *Server) isLeader() bool { return s.Leader == nil || s.Leader.IsLeader() }
 
 // searchStore is nil when no Google service is wired (tests).
 func (s *Server) searchStore() *searchconsole.Store {
@@ -153,6 +200,11 @@ func (s *Server) freshen(ctx context.Context) {
 	if err := s.Writer.Flush(); err != nil {
 		s.Log.Warn("rollup.flush_failed", "error", err.Error())
 	}
+	if !s.isLeader() {
+		// Follower: its events are durable now; the leader rebuilds
+		// rollups on its minute tick.
+		return
+	}
 	if err := rollup.Run(ctx, s.DB, s.Log, s.Now()); err != nil {
 		s.Log.Warn("rollup.on_demand_failed", "error", err.Error())
 		return
@@ -180,6 +232,10 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	shareUnlockLimit := newRateLimiter(10, time.Minute, s.Now)
 	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
+	mux.HandleFunc("GET /metrics", s.metricsHandler)
+	mux.HandleFunc("GET /badge/{slug}", s.badgeDispatch)
 
 	// Public.
 	for _, name := range s.scriptNames() {
@@ -201,6 +257,20 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/auth/2fa/setup", s.adminAuth(s.totpSetup))
 	mux.Handle("POST /api/v1/auth/2fa/confirm", s.adminAuth(s.totpConfirm))
 	mux.Handle("POST /api/v1/auth/2fa/disable", s.adminAuth(s.totpDisable))
+	// Passkeys + OIDC + providers (login page discovers what's enabled).
+	mux.HandleFunc("GET /api/v1/auth/providers", s.authProviders)
+	mux.HandleFunc("POST /api/v1/auth/webauthn/login/begin", s.webauthnLoginBegin)
+	mux.HandleFunc("POST /api/v1/auth/webauthn/login/finish", s.webauthnLoginFinish)
+	mux.HandleFunc("GET /api/v1/auth/oidc/login", s.oidcLogin)
+	mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.oidcCallback)
+	mux.Handle("POST /api/v1/auth/webauthn/register/begin", s.adminAuth(s.webauthnRegisterBegin))
+	mux.Handle("POST /api/v1/auth/webauthn/register/finish", s.adminAuth(s.webauthnRegisterFinish))
+	mux.Handle("GET /api/v1/auth/webauthn/credentials", s.adminAuth(s.webauthnCredentials))
+	mux.Handle("DELETE /api/v1/auth/webauthn/credentials/{cid}", s.adminAuth(s.webauthnDeleteCredential))
+	mux.Handle("GET /api/v1/auth/sessions", s.adminAuth(s.listSessions))
+	mux.Handle("DELETE /api/v1/auth/sessions/{sid}", s.adminAuth(s.revokeSession))
+	mux.Handle("POST /api/v1/auth/sessions/revoke-all", s.adminAuth(s.revokeAllSessions))
+	mux.Handle("GET /api/v1/permissions", s.adminAuth(s.myPermissions))
 	mux.HandleFunc("GET /api/v1/share/{slug}", s.publicShare)
 	mux.HandleFunc("GET /api/v1/share/{slug}/widget", s.shareWidget)
 	mux.HandleFunc("POST /api/v1/share/{slug}/unlock", func(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +326,17 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/sites/{id}/funnels/{fid}", s.adminAuth(s.deleteFunnel))
 	mux.Handle("GET /api/v1/sites/{id}/funnels/{fid}", s.adminAuth(s.evaluateFunnel))
 	mux.Handle("GET /api/v1/sites/{id}/journeys", s.adminAuth(s.journeys))
+	mux.Handle("GET /api/v1/sites/{id}/goals", s.adminAuth(s.listGoals))
+	mux.Handle("POST /api/v1/sites/{id}/goals", s.adminAuth(s.createGoal))
+	mux.Handle("PUT /api/v1/sites/{id}/goals/{gid}", s.adminAuth(s.updateGoal))
+	mux.Handle("DELETE /api/v1/sites/{id}/goals/{gid}", s.adminAuth(s.deleteGoal))
+	mux.Handle("GET /api/v1/sites/{id}/goals/{gid}/stats", s.adminAuth(s.goalStats))
+	mux.Handle("GET /api/v1/sites/{id}/anomalies", s.adminAuth(s.siteAnomalies))
+	mux.Handle("POST /api/v1/sites/{id}/anomalies/check", s.adminAuth(s.checkAnomaliesNow))
+	mux.Handle("GET /api/v1/sites/{id}/grants", s.adminAuth(s.listGrants))
+	mux.Handle("POST /api/v1/sites/{id}/grants", s.adminAuth(s.setGrant))
+	mux.Handle("DELETE /api/v1/sites/{id}/grants/{uid}", s.adminAuth(s.deleteGrant))
+	mux.Handle("GET /api/v1/audit", s.adminAuth(s.listAudit))
 	mux.Handle("GET /api/v1/sites/{id}/notifications", s.adminAuth(s.notificationRules))
 	mux.Handle("POST /api/v1/sites/{id}/notifications", s.adminAuth(s.createNotification))
 	mux.Handle("GET /api/v1/sites/{id}/notifications/{rid}", s.adminAuth(s.getNotification))
@@ -308,7 +389,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/openapi.json", s.openapi)
 
 	// MCP (read-only) for AI agents: Streamable HTTP at /mcp.
-	mux.Handle("/mcp", s.mcpAuth(mcp.Handler(mcp.NewServer(mcp.Stores{RetentionDays: s.retentionDaysCtx, Sites: s.Sites, Stats: s.Stats, Search: s.searchStore(), Revenue: s.polarStore(), Funnels: s.Funnels, Journeys: s.Journeys, Annotations: s.Annotations, Now: s.Now}, Version), s.Log)))
+	mux.Handle("/mcp", s.mcpAuth(mcp.Handler(mcp.NewServer(mcp.Stores{RetentionDays: s.retentionDaysCtx, Sites: s.Sites, Stats: s.Stats, Search: s.searchStore(), Revenue: s.polarStore(), Funnels: s.Funnels, Journeys: s.Journeys, Annotations: s.Annotations, Goals: s.Goals, Anomalies: s.Anomalies, Now: s.Now}, Version), s.Log)))
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
@@ -326,8 +407,24 @@ func (s *Server) logging(next http.Handler) http.Handler {
 		start := time.Now()
 		rw := &statusWriter{ResponseWriter: w, status: 200}
 		next.ServeHTTP(rw, r)
+		route := r.Pattern
+		if route == "" {
+			route = r.URL.Path
+		}
+		s.metrics.observe(r.Method, route, rw.status, time.Since(start))
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/v1/collect" {
 			s.Log.Debug("http.request", "method", r.Method, "path", r.URL.Path, "status", rw.status, "ms", time.Since(start).Milliseconds())
+		}
+		// Append-only audit trail for successful mutating admin calls.
+		// Best-effort and off the response path; secrets never recorded.
+		if r.Method != http.MethodGet && rw.status < 400 && strings.HasPrefix(r.URL.Path, "/api/v1/") &&
+			r.URL.Path != "/api/v1/collect" && r.URL.Path != "/api/v1/batch" {
+			id, _ := s.identify(r)
+			siteID := r.PathValue("id")
+			action := r.Method + " " + strings.TrimPrefix(route, r.Method+" ")
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			s.recordAuditRow(ctx, id.username, id.userID, action, r.URL.Path, siteID, redactIP(r.RemoteAddr))
+			cancel()
 		}
 	})
 }
@@ -1219,7 +1316,7 @@ func readJSONOptional(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, annotations.ErrNotFound), errors.Is(err, users.ErrNotFound), errors.Is(err, notifications.ErrNotFound), errors.Is(err, segments.ErrNotFound):
+	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, annotations.ErrNotFound), errors.Is(err, users.ErrNotFound), errors.Is(err, notifications.ErrNotFound), errors.Is(err, segments.ErrNotFound), errors.Is(err, goals.ErrNotFound), errors.Is(err, passkeys.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, polar.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())
@@ -1231,7 +1328,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadGateway, "google", err.Error())
 	case errors.Is(err, segments.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, annotations.ErrInvalid), errors.Is(err, segments.ErrInvalid), errors.Is(err, users.ErrInvalid), errors.Is(err, mail.ErrInvalid), errors.Is(err, notifications.ErrInvalid):
+	case errors.Is(err, sites.ErrInvalid), errors.Is(err, tokens.ErrInvalid), errors.Is(err, settings.ErrInvalid), errors.Is(err, links.ErrInvalid), errors.Is(err, funnels.ErrInvalid), errors.Is(err, annotations.ErrInvalid), errors.Is(err, segments.ErrInvalid), errors.Is(err, users.ErrInvalid), errors.Is(err, mail.ErrInvalid), errors.Is(err, notifications.ErrInvalid), errors.Is(err, goals.ErrInvalid), errors.Is(err, passkeys.ErrInvalid), errors.Is(err, passkeys.ErrExpired):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	default:
 		s.Log.Error("http.error", "error", err.Error())

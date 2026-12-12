@@ -18,7 +18,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/philippdormann/umago/server/internal/annotations"
+	"github.com/philippdormann/umago/server/internal/anomalies"
 	"github.com/philippdormann/umago/server/internal/funnels"
+	"github.com/philippdormann/umago/server/internal/goals"
 	"github.com/philippdormann/umago/server/internal/journeys"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
@@ -37,6 +39,8 @@ type Stores struct {
 	Funnels       *funnels.Store
 	Journeys      *journeys.Store
 	Annotations   *annotations.Store
+	Goals         *goals.Store
+	Anomalies     *anomalies.Detector
 	Now           func() time.Time
 }
 
@@ -84,6 +88,10 @@ func NewServer(st Stores, version string) *sdk.Server {
 		Description: "A weekday x hour heatmap for one site over a range (default 7d): visitors and page views per UTC hour from the hourly rollups, with the busiest cell in peak_weekday and peak_hour. Cells are ordered weekday-major, index = weekday * 24 + hour (Sunday = 0)."}, t.activity)
 	sdk.AddTool(s, &sdk.Tool{Name: "annotations", Title: "Chart annotations", Annotations: ro,
 		Description: "Read-only list of the notes pinned to moments on a site's traffic chart: each has an RFC 3339 timestamp, optional text and an optional #RRGGBB colour. Useful for explaining a spike or dip."}, t.annotations)
+	sdk.AddTool(s, &sdk.Tool{Name: "goals", Title: "Goal conversions", Annotations: ro,
+		Description: "Saved conversion goals for one site over a range: conversions, distinct visitor-days converting, and conversion rate versus total visitors. Only enabled goals are evaluated; reads raw events, limited by retention."}, t.goals)
+	sdk.AddTool(s, &sdk.Tool{Name: "anomalies", Title: "Anomaly detection", Annotations: ro,
+		Description: "Detect abnormal traffic for one site: yesterday (or the last complete hour) versus the median of the same slot over previous weeks, per total and top breakdown keys. Returns only breaches beyond the thresholds."}, t.anomaliesTool)
 	return s
 }
 
@@ -897,4 +905,97 @@ func (t *tools) annotations(ctx context.Context, _ *sdk.CallToolRequest, in Anno
 	}
 	out.Annotations = list
 	return nil, out, nil
+}
+
+// ---- goals ----
+
+type GoalsIn struct {
+	Site  string `json:"site" jsonschema:"site id, name or domain"`
+	Range string `json:"range,omitempty" jsonschema:"24h, 48h, 7d, 30d, 90d or 180d; default 7d. Reads raw events, limited by retention"`
+}
+
+type GoalsOut struct {
+	Site    string         `json:"site"`
+	Range   string         `json:"range"`
+	Results []goals.Result `json:"results"`
+}
+
+func (t *tools) goals(ctx context.Context, _ *sdk.CallToolRequest, in GoalsIn) (*sdk.CallToolResult, GoalsOut, error) {
+	s, err := t.resolve(ctx, in.Site)
+	if err != nil {
+		return nil, GoalsOut{}, err
+	}
+	rng, err := normRange(in.Range)
+	if err != nil {
+		return nil, GoalsOut{}, err
+	}
+	if t.st.Goals == nil {
+		return nil, GoalsOut{}, fmt.Errorf("goals are not configured")
+	}
+	from, to, _ := stats.Window(rng, t.st.Now())
+	var total int
+	if sum, serr := t.st.Stats.SummaryCustom(ctx, s.ID, from, to, "day", 1); serr == nil {
+		total = sum.Totals.Visitors
+	}
+	res, err := t.st.Goals.Evaluate(ctx, s.ID, from, to, total)
+	if err != nil {
+		return nil, GoalsOut{}, err
+	}
+	if res == nil {
+		res = []goals.Result{}
+	}
+	return nil, GoalsOut{Site: s.Name, Range: rng, Results: res}, nil
+}
+
+// ---- anomalies ----
+
+type AnomaliesIn struct {
+	Site        string  `json:"site" jsonschema:"site id, name or domain"`
+	Window      string  `json:"window,omitempty" jsonschema:"daily (yesterday vs previous weeks) or hourly (last complete hour); default daily"`
+	MinPercent  float64 `json:"min_percent,omitempty" jsonschema:"minimum absolute deviation percent, default 30"`
+	MinExpected float64 `json:"min_expected,omitempty" jsonschema:"minimum expected value, default 10"`
+}
+
+type AnomaliesOut struct {
+	Site      string                `json:"site"`
+	Window    string                `json:"window"`
+	Anomalies []anomalies.Detection `json:"anomalies"`
+}
+
+func (t *tools) anomaliesTool(ctx context.Context, _ *sdk.CallToolRequest, in AnomaliesIn) (*sdk.CallToolResult, AnomaliesOut, error) {
+	s, err := t.resolve(ctx, in.Site)
+	if err != nil {
+		return nil, AnomaliesOut{}, err
+	}
+	if t.st.Anomalies == nil {
+		return nil, AnomaliesOut{}, fmt.Errorf("anomaly detection is not configured")
+	}
+	window := strings.ToLower(strings.TrimSpace(in.Window))
+	if window == "" {
+		window = "daily"
+	}
+	minPercent := in.MinPercent
+	if minPercent <= 0 {
+		minPercent = 30
+	}
+	minExpected := in.MinExpected
+	if minExpected <= 0 {
+		minExpected = 10
+	}
+	now := t.st.Now().UTC()
+	var dets []anomalies.Detection
+	if window == "hourly" {
+		hour := now.Truncate(time.Hour).Add(-time.Hour)
+		dets, err = t.st.Anomalies.ScanHourly(ctx, s.ID, hour, minExpected, minPercent)
+	} else {
+		day := now.Truncate(24*time.Hour).AddDate(0, 0, -1)
+		dets, err = t.st.Anomalies.ScanDaily(ctx, s.ID, day, minExpected, minPercent)
+	}
+	if err != nil {
+		return nil, AnomaliesOut{}, err
+	}
+	if dets == nil {
+		dets = []anomalies.Detection{}
+	}
+	return nil, AnomaliesOut{Site: s.Name, Window: window, Anomalies: dets}, nil
 }
