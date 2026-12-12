@@ -311,6 +311,7 @@ func (s *Store) segmentedSummary(ctx context.Context, siteID, rng string, from, 
 		}
 	}
 	out.Markers = []Marker{}
+	out.attachChanges("raw", bucket, !out.PreviousUnavailable)
 	return out, nil
 }
 

@@ -52,7 +52,7 @@ func NewServer(st Stores, version string) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "umago", Title: "Umago", Version: version}, &sdk.ServerOptions{
 		Instructions: "Umago is a self-hosted, cookieless web analytics service tracking the owner's websites. These tools are read-only. " +
 			"Ranges are 90m, 24h, 48h, 7d, 30d, 90d or 180d and always end now; 90m uses minute buckets. Visitors are daily uniques (multi-day totals sum daily uniques); pageviews are raw counts. " +
-			"Every stats result includes a comparison with the equal window before it (delta_pct), a trend (second half of the window vs the first), and spikes (buckets far above the window's mean). " +
+			"Every stats result includes a comparison with the equal window before it: delta_pct is null when the previous window had fewer than 30 visitors/pageviews (too small to headline honestly), and visitors_change/pageviews_change always carry the absolutes plus a 95% interval (pct, low_pct, high_pct, reliable, significant); trend is rising/falling only when the second-half-versus-first interval excludes no-change. " +
 			"Start with overview for all sites at once, then site_stats for detail, breakdown for full lists of pages, referrers, countries, devices, browsers, operating systems or events, and journey for the paths visits take through a site. " +
 			"activity returns a weekday-by-hour heatmap from the hourly rollups (UTC), with the busiest cell named in peak_weekday and peak_hour. " + "Sites can be referred to by id, name or domain. " +
 			"site_stats and breakdown accept filters, a map of dimension to key, which narrows everything to the visitors who matched every entry (a visitor who arrived from google.com and then browsed three pages contributes all three under ref=google.com; an empty ref means direct). They also accept conditions: a list of {dim, op, values} clauses for the operators is, is_not, contains and not_contains, with several values per dimension as alternatives; clauses combine with AND and can be mixed with the flat filters. Filtered views are computed from raw events, which are kept only for the retention period, so the answer may carry truncated=true with retention_days and previous_unavailable=true; say so rather than presenting a cut-short window as the full range. " +
@@ -171,14 +171,19 @@ func clampLimit(limit, def, max int) int {
 
 // Signals are the computed summaries attached to every stats answer.
 type Signals struct {
-	VisitorsDeltaPct  *float64 `json:"visitors_delta_pct" jsonschema:"percent change in visitors versus the previous equal window; null when the previous window had none"`
+	VisitorsDeltaPct  *float64 `json:"visitors_delta_pct" jsonschema:"percent change in visitors versus the previous equal window; null when the previous window had none or fewer than 30 visitors (too small to headline; see visitors_change absolutes)"`
 	PageviewsDeltaPct *float64 `json:"pageviews_delta_pct"`
-	Trend             string   `json:"trend" jsonschema:"rising, falling or flat: visitors in the second half of the window versus the first"`
-	TrendPct          float64  `json:"trend_pct" jsonschema:"percent change from the first half of the window to the second"`
-	Spikes            []Spike  `json:"spikes" jsonschema:"buckets whose visitors were far above the window's mean"`
-	PeakBucket        string   `json:"peak_bucket,omitempty" jsonschema:"start of the busiest bucket"`
-	PeakVisitors      int      `json:"peak_visitors,omitempty"`
-	ViewsPerVisitor   float64  `json:"views_per_visitor"`
+	// VisitorsChange and PageviewsChange carry the same comparison with a
+	// 95% interval: pct is null below a 30-count base, reliable marks a
+	// headlinable base, significant means the interval excludes zero.
+	VisitorsChange  stats.Change `json:"visitors_change"`
+	PageviewsChange stats.Change `json:"pageviews_change"`
+	Trend           string       `json:"trend" jsonschema:"rising, falling or flat: second half versus first, only called rising/falling when the 95% interval excludes no-change"`
+	TrendPct        float64      `json:"trend_pct" jsonschema:"percent change from the first half of the window to the second"`
+	Spikes          []Spike      `json:"spikes" jsonschema:"buckets whose visitors were far above the window's mean (at least 30 visitors)"`
+	PeakBucket      string       `json:"peak_bucket,omitempty" jsonschema:"start of the busiest bucket"`
+	PeakVisitors    int          `json:"peak_visitors,omitempty"`
+	ViewsPerVisitor float64      `json:"views_per_visitor"`
 }
 
 // Spike is one unusually busy bucket.
@@ -198,10 +203,18 @@ func pct(now, prev int) *float64 {
 
 // Analyse derives Signals from a summary.
 func Analyse(sum stats.Summary) Signals {
-	sig := Signals{VisitorsDeltaPct: pct(sum.Totals.Visitors, sum.Previous.Visitors), PageviewsDeltaPct: pct(sum.Totals.Pageviews, sum.Previous.Pageviews), Spikes: []Spike{}, Trend: "flat"}
+	sig := Signals{Spikes: []Spike{}, Trend: "flat"}
 	if sum.PreviousUnavailable {
-		sig.VisitorsDeltaPct, sig.PageviewsDeltaPct = nil, nil
+		sig.VisitorsChange = stats.CompareCounts(sum.Totals.Visitors, 0)
+		sig.PageviewsChange = stats.CompareCounts(sum.Totals.Pageviews, 0)
+	} else {
+		sig.VisitorsChange = stats.CompareCounts(sum.Totals.Visitors, sum.Previous.Visitors)
+		sig.PageviewsChange = stats.CompareCounts(sum.Totals.Pageviews, sum.Previous.Pageviews)
 	}
+	// Headline percents only on a reliable base; the Change objects above
+	// carry the absolutes and intervals either way.
+	sig.VisitorsDeltaPct = sig.VisitorsChange.Pct
+	sig.PageviewsDeltaPct = sig.PageviewsChange.Pct
 	if sum.Totals.Visitors > 0 {
 		sig.ViewsPerVisitor = math.Round(float64(sum.Totals.Pageviews)/float64(sum.Totals.Visitors)*100) / 100
 	}
@@ -223,13 +236,16 @@ func Analyse(sum stats.Summary) Signals {
 	}
 	if first > 0 {
 		sig.TrendPct = math.Round(float64(second-first)/float64(first)*1000) / 10
-		switch {
-		case sig.TrendPct >= 15:
-			sig.Trend = "rising"
-		case sig.TrendPct <= -15:
-			sig.Trend = "falling"
+		// Rising/falling only when the halves differ beyond noise: the
+		// rate-ratio interval must exclude no-change.
+		if ch := stats.CompareCounts(second, first); ch.Significant {
+			if ch.LowPct != nil && *ch.LowPct > 0 {
+				sig.Trend = "rising"
+			} else if ch.HighPct != nil && *ch.HighPct < 0 {
+				sig.Trend = "falling"
+			}
 		}
-	} else if second > 0 {
+	} else if second >= stats.MinBase {
 		sig.Trend, sig.TrendPct = "rising", 100
 	}
 	mean := float64(total) / float64(n)
@@ -240,7 +256,7 @@ func Analyse(sum stats.Summary) Signals {
 	}
 	sd := math.Sqrt(variance / float64(n))
 	for _, p := range sum.Series {
-		if mean > 0 && p.Visitors >= 5 && float64(p.Visitors) > mean+2*sd && float64(p.Visitors) > 2*mean {
+		if mean > 0 && p.Visitors >= stats.MinBase && float64(p.Visitors) > mean+2*sd && float64(p.Visitors) > 2*mean {
 			sig.Spikes = append(sig.Spikes, Spike{Bucket: p.T, Visitors: p.Visitors, Ratio: math.Round(float64(p.Visitors)/mean*10) / 10})
 		}
 	}

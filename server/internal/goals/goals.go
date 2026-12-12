@@ -12,6 +12,7 @@ import (
 
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/stats"
 )
 
 // ErrNotFound is returned when a goal does not exist for the site.
@@ -60,7 +61,13 @@ type Result struct {
 	Conversions    int     `json:"conversions"`
 	Visitors       int     `json:"visitors"` // distinct visitor-days
 	ConversionRate float64 `json:"conversion_rate"`
-	Truncated      bool    `json:"truncated,omitempty"`
+	// RateLow and RateHigh bound the conversion rate with a 95% Wilson
+	// interval. Reliable is false when the window's visitor total is below
+	// stats.MinBase, where the rate itself should not be headlined.
+	RateLow   float64 `json:"rate_low"`
+	RateHigh  float64 `json:"rate_high"`
+	Reliable  bool    `json:"reliable"`
+	Truncated bool    `json:"truncated,omitempty"`
 }
 
 // Store persists goals and reads raw events to evaluate them.
@@ -270,6 +277,8 @@ func (s *Store) Evaluate(ctx context.Context, siteID string, from, to time.Time,
 		r := Result{Goal: g, Conversions: conversions, Visitors: visitors, Truncated: conversions > maxEvaluateRows}
 		if totalVisitors > 0 {
 			r.ConversionRate = float64(visitors) / float64(totalVisitors)
+			r.RateLow, r.RateHigh = stats.Wilson(visitors, totalVisitors)
+			r.Reliable = totalVisitors >= stats.MinBase
 		}
 		out = append(out, r)
 	}

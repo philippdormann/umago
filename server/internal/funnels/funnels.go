@@ -12,6 +12,7 @@ import (
 
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/stats"
 )
 
 // ErrNotFound is returned when a funnel does not exist.
@@ -45,6 +46,12 @@ type StepResult struct {
 	Visitors int     `json:"visitors"`
 	Rate     float64 `json:"rate"` // share of step 1
 	Drop     float64 `json:"drop"` // share lost vs previous step
+	// RateLow and RateHigh bound Rate with a 95% Wilson interval over the
+	// step-1 visitors. Reliable is false when step 1 had fewer than
+	// stats.MinBase visitors.
+	RateLow  float64 `json:"rate_low"`
+	RateHigh float64 `json:"rate_high"`
+	Reliable bool    `json:"reliable"`
 }
 
 // Result is an evaluated funnel.
@@ -52,6 +59,9 @@ type Result struct {
 	Steps      []StepResult `json:"steps"`
 	Truncated  bool         `json:"truncated,omitempty"`
 	Conversion float64      `json:"conversion"`
+	// ConversionLow and ConversionHigh bound Conversion the same way.
+	ConversionLow  float64 `json:"conversion_low"`
+	ConversionHigh float64 `json:"conversion_high"`
 }
 
 // Store persists funnels and reads raw events to evaluate them.
@@ -231,6 +241,8 @@ func (s *Store) Evaluate(ctx context.Context, siteID string, steps []Step, from,
 		r := StepResult{Step: st, Visitors: reached[i]}
 		if reached[0] > 0 {
 			r.Rate = float64(reached[i]) / float64(reached[0])
+			r.RateLow, r.RateHigh = stats.Wilson(reached[i], reached[0])
+			r.Reliable = reached[0] >= stats.MinBase
 		}
 		if i > 0 && reached[i-1] > 0 {
 			r.Drop = 1 - float64(reached[i])/float64(reached[i-1])
@@ -239,6 +251,7 @@ func (s *Store) Evaluate(ctx context.Context, siteID string, steps []Step, from,
 	}
 	if reached[0] > 0 {
 		out.Conversion = float64(reached[len(steps)-1]) / float64(reached[0])
+		out.ConversionLow, out.ConversionHigh = stats.Wilson(reached[len(steps)-1], reached[0])
 	}
 	return out, nil
 }

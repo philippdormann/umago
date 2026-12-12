@@ -225,6 +225,11 @@ func TestGoalEvaluate(t *testing.T) {
 		if r.Conversions != want.conv || r.Visitors != want.vis || !approx(r.ConversionRate, want.rate) || r.Truncated {
 			t.Fatalf("goal %s: got %+v, want conversions=%d visitors=%d rate=%v", id, r, want.conv, want.vis, want.rate)
 		}
+		// 12 total visitors is below the honesty base: the Wilson interval
+		// must bracket the rate and Reliable must be false.
+		if r.Reliable || !(r.RateLow < want.rate && want.rate < r.RateHigh) {
+			t.Fatalf("goal %s: CI/reliable = %.4f..%.4f reliable=%v for rate %v", id, r.RateLow, r.RateHigh, r.Reliable, want.rate)
+		}
 	}
 
 	// No site visitors: rate stays 0 rather than dividing by zero.

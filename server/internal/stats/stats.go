@@ -82,6 +82,11 @@ type Summary struct {
 	CompareTo          string           `json:"compare_to,omitempty"`
 	PreviousSeries     []Point          `json:"prev_series,omitempty"`
 	PreviousBreakdowns map[string][]Row `json:"prev_breakdowns,omitempty"`
+	// Change versus Previous, with uncertainty. Pct is null when the base
+	// window is too small to headline.
+	VisitorsChange  Change   `json:"visitors_change"`
+	PageviewsChange Change   `json:"pageviews_change"`
+	Fidelity        Fidelity `json:"fidelity"`
 }
 
 // Window returns [from, to) for a range ending now, plus the bucket size.
@@ -307,6 +312,8 @@ func (s *Store) summary(ctx context.Context, siteID, rng string, from, to time.T
 	if err != nil {
 		return out, err
 	}
+	out.attachChanges("rollup", bucket, true)
+	out.Fidelity.FoldedOtherPct = s.foldedOtherPct(ctx, siteID, from, to)
 	s.remember(key, out)
 	return out, nil
 }
