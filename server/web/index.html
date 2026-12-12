@@ -5,11 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <title>Umago</title>
-    <script>
-      // Dark mode follows the OS; ModeWatcher keeps it in sync afterwards.
-      try { if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark') } catch (e) {}
-      try { localStorage.removeItem('up-theme') } catch (e) {}
-    </script>
+    <script src="/theme-init.js"></script>
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FDFDFE" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#131419" />
     <!-- Black mark for light mode, white mark for dark mode. -->

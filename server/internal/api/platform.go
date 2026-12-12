@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/philippdormann/umago/server/internal/auth"
@@ -98,6 +99,26 @@ func (s *Server) identify(r *http.Request) (identity, bool) {
 
 func (s *Server) adminAuth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// CSRF backstop for cookie-authenticated mutations: SameSite=Lax
+		// permits same-site (sibling-subdomain) POSTs, so also require a
+		// same-host Origin (or, failing that, a non-cross-site fetch
+		// site) whenever the session cookie rides along. Bearer/Basic
+		// API clients without the cookie are unaffected.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if _, cerr := r.Cookie(auth.SessionCookie); cerr == nil {
+				bad := false
+				if origin := r.Header.Get("Origin"); origin != "" {
+					u, perr := url.Parse(origin)
+					bad = perr != nil || u.Host != r.Host
+				} else if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+					bad = true
+				}
+				if bad {
+					writeError(w, http.StatusForbidden, "csrf_rejected", "cross-origin request refused")
+					return
+				}
+			}
+		}
 		id, ok := s.identify(r)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "login_required", "sign in to Umago")

@@ -19,6 +19,26 @@ var dist embed.FS
 //go:embed placeholder.html
 var placeholder []byte
 
+// setHTMLHeaders adds the document security headers. Public share pages
+// stay framable by design (wallboard embeds); everything else (login,
+// dashboard, settings) refuses framing. The policy is strict because the
+// app is fully same-origin: no external scripts, styles, fonts or
+// connections at runtime.
+func setHTMLHeaders(w http.ResponseWriter, p string) {
+	frame := "'self'"
+	if strings.HasPrefix(p, "/share/") {
+		frame = "*"
+	} else {
+		w.Header().Set("X-Frame-Options", "DENY")
+	}
+	w.Header().Set("Content-Security-Policy",
+		"default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; "+
+			"script-src 'self'; style-src 'self' 'unsafe-inline'; "+
+			"img-src 'self' data: blob:; font-src 'self' data:; "+
+			"connect-src 'self'; worker-src 'self' blob:; "+
+			"frame-ancestors "+frame)
+}
+
 // Handler serves static assets; unknown paths fall back to index.html so the
 // client-side router can handle them.
 func Handler() http.Handler {
@@ -50,6 +70,7 @@ func Handler() http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-cache")
+		setHTMLHeaders(w, p)
 		if !built {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(placeholder)
