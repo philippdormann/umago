@@ -2,7 +2,7 @@
 // unknown path, so deep links work.
 
 interface Route {
-  name: 'sites' | 'site' | 'people' | 'settings' | 'share' | 'notfound'
+  name: 'sites' | 'site' | 'people' | 'settings' | 'profile' | 'share' | 'notfound'
   params: Record<string, string>
 }
 
@@ -10,6 +10,7 @@ function parse(path: string): Route {
   const p = path.replace(/\/+$/, '') || '/'
   if (p === '/') return { name: 'sites', params: {} }
   if (p === '/settings') return { name: 'settings', params: {} }
+  if (p === '/profile') return { name: 'profile', params: {} }
   const sh = p.match(/^\/share\/([^/]+)$/)
   if (sh) return { name: 'share', params: { slug: decodeURIComponent(sh[1]) } }
   const pm = p.match(/^\/s\/([^/]+)\/people$/)

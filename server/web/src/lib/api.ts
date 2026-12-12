@@ -332,6 +332,10 @@ export interface Token {
   id: string
   name: string
   prefix: string
+  // Owner account; absent on legacy tokens minted before per-user
+  // ownership. username is the owner's display name when known.
+  user_id?: string
+  username?: string
   created_at: string
   last_used_at?: string
 }
@@ -644,6 +648,9 @@ export interface SessionInfo {
   kind: string
   ip?: string
   user_agent?: string
+  browser?: string
+  os?: string
+  device?: string
   created_at: string
   expires_at: string
   current?: boolean
@@ -931,7 +938,9 @@ export const api = {
   theme: () => request<{ accent: string; title: string; script_name: string; first_weekday: number }>('GET', '/api/v1/theme'),
   settings: () => request<GeneralSettings>('GET', '/api/v1/settings'),
   updateSettings: (patch: Partial<Omit<GeneralSettings, 'retention_from_env'>>) => request<GeneralSettings>('PATCH', '/api/v1/settings', patch),
-  tokens: () => request<{ tokens: Token[]; env_token_set: boolean }>('GET', '/api/v1/tokens'),
+  // Default: the signed-in user's own MCP tokens (My profile). all=true is
+  // the admin system overview and requires an admin credential.
+  tokens: (all = false) => request<{ tokens: Token[]; env_token_set: boolean }>('GET', all ? '/api/v1/tokens?all=1' : '/api/v1/tokens'),
   createToken: (name: string) => request<{ token: Token; secret: string }>('POST', '/api/v1/tokens', { name }),
   deleteToken: (id: string) => request<void>('DELETE', `/api/v1/tokens/${id}`),
 

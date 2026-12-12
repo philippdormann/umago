@@ -1,8 +1,12 @@
 <script lang="ts">
-  // General settings: overview, appearance, security, users, teams, keys, MCP and API tokens, retention, location, data export and import.
+  // Two pages share this component, split by who a setting belongs to:
+  // section="system" (/settings, admins only): overview, appearance, retention,
+  // data import/export, users, teams, location, API keys + MCP endpoint switch.
+  // section="profile" (/profile, everyone): signed-in identity, 2FA, passkeys,
+  // sessions and the user's own MCP tokens.
   import { api, IMPORT_FORMATS, type APIKey, type GeneralSettings, type GeoIPStatus, type ImportFormat, type ImportJob, type ImportPreview, type Member, type PasskeyCredential, type SessionInfo, type Site, type Status, type Team, type Token, type User } from '../lib/api'
-  import { creationOptions, credentialJSON, supportsWebAuthn } from '../lib/webauthn'
-  import { fmtAgo, fmtExact, fmtNum } from '../lib/format'
+  import { creationOptions, credentialJSON, supportsWebAuthn, webauthnErrorMessage } from '../lib/webauthn'
+  import { fmtAgo, fmtExact, fmtNum, fmtUntil } from '../lib/format'
   import { isHex, setBaseAccent } from '../lib/accent'
   import { panel, reorder } from '../lib/motion'
   import Input from '../lib/ui/Input.svelte'
@@ -11,13 +15,17 @@
   import Segment from '../lib/ui/Segment.svelte'
   import Swatches from '../lib/ui/Swatches.svelte'
   import MetricStat from '../lib/ui/MetricStat.svelte'
+  import BrandIcon from '../lib/ui/BrandIcon.svelte'
   import Modal from '../lib/ui/Modal.svelte'
   import * as Tabs from '../lib/components/ui/tabs/index.js'
   import { confirmAction } from '../lib/confirm.svelte'
+  import { pushToast } from '../lib/toast.svelte'
   import { createCopyFeedback } from '../lib/clipboard.svelte'
   import { createKeyedDebouncer } from '../lib/debounce'
+  import { WEEKDAYS, clampFirstWeekday, weekdayLabel } from '../lib/weekday'
 
-  let { ontitle }: { ontitle: (t: string) => void } = $props()
+  let { ontitle, section = 'system' }: { ontitle: (t: string) => void; section?: 'system' | 'profile' } = $props()
+  const isProfile = $derived(section === 'profile')
   let status = $state<Status | null>(null)
   let settings = $state<GeneralSettings | null>(null)
   let tokens = $state<Token[]>([])
@@ -26,35 +34,74 @@
   let tokenName = $state('')
   let minted = $state<{ name: string; secret: string } | null>(null)
   const copyFeedback = createCopyFeedback()
-  let me = $state<{ username?: string; role?: string }>({})
+  let me = $state<{ username?: string; user_id?: string; role?: string; first_weekday?: number; first_weekday_system?: number; first_weekday_user?: number | null }>({})
+  // Own first day of the week as a select value: '' follows the system
+  // default, '0'-'6' pins a day.
+  let myFirstWeekday = $state('')
+  // Profile renders once its own (per-user) data has loaded; system waits
+  // for status+settings below.
+  let profileLoaded = $state(false)
   const isAdmin = $derived(!me.role || me.role === 'admin')
-  // Settings tabs (shadcn Tabs). Deep-linked via location.hash so a tab
-  // survives reload and back/forward; unknown hashes fall back to general.
-  const ALL_TABS = ['general', 'access', 'tokens', 'keys', 'users', 'teams', 'location'] as const
-  const ADMIN_TABS: readonly string[] = ['keys', 'users', 'teams', 'location']
-  function tabFromHash(): string {
-    if (typeof location === 'undefined') return 'general'
-    const h = location.hash.replace(/^#/, '')
-    // Backwards compat: every old anchor maps onto its tab.
-    if (h === 'appearance' || h === 'retention' || h === 'data') return 'general'
-    return (ALL_TABS as readonly string[]).includes(h) ? h : 'general'
+  // Tabs (shadcn Tabs) are deep-linked via location.hash so a tab survives
+  // reload and back/forward. Each page owns its tabs; a hash belonging to
+  // the other page redirects there (legacy pre-split links keep working).
+  const SYSTEM_TABS = ['general', 'api-access', 'users', 'teams', 'location'] as const
+  const PROFILE_TABS = ['profile', 'tokens'] as const
+  function rawHash(): string {
+    return typeof location === 'undefined' ? '' : location.hash.replace(/^#/, '')
   }
+  // Where does a hash for the other page live? Null when it belongs here.
+  function crossPageTarget(h: string): string | null {
+    if (isProfile) {
+      if ((SYSTEM_TABS as readonly string[]).includes(h) || h === 'keys' || h === 'api-keys' || h === 'appearance' || h === 'retention' || h === 'data') return `/settings#${h}`
+      return null
+    }
+    if (h === 'tokens') return '/profile#tokens'
+    if (h === 'access' || h === 'security' || h === 'profile') return '/profile#profile'
+    return null
+  }
+  function tabFromHash(): string {
+    const h = rawHash()
+    if (isProfile) return h === 'tokens' ? 'tokens' : 'profile'
+    if (h === 'api-access' || h === 'keys' || h === 'api-keys') return 'api-access'
+    return (SYSTEM_TABS as readonly string[]).includes(h) ? h : 'general'
+  }
+  // Old #keys links should land on the API keys section, not at its top.
+  // Captured once from the initial hash; cleared after use.
+  let pendingCredSection = $state(rawHash() === 'keys' || rawHash() === 'api-keys' ? 'api-keys' : null)
   let tab = $state<string>(tabFromHash())
   $effect(() => {
+    const target = crossPageTarget(rawHash())
+    if (target) location.replace(target)
+  })
+  $effect(() => {
+    if (tab !== 'api-access' || !pendingCredSection) return
+    const section = pendingCredSection
+    pendingCredSection = null
+    requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView({ block: 'start' }))
+  })
+  $effect(() => {
     const onHash = () => {
+      const target = crossPageTarget(rawHash())
+      if (target) {
+        location.replace(target)
+        return
+      }
       const next = tabFromHash()
       if (next !== tab) tab = next
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   })
-  // Non-admins never see admin tabs: bounce them back to general.
+  // System settings are admins only: send everyone else to their profile
+  // instead of rendering controls the API would refuse.
   $effect(() => {
-    if (!isAdmin && ADMIN_TABS.includes(tab)) tab = 'general'
+    if (!isProfile && me.role && me.role !== 'admin') location.replace('/profile#profile')
   })
   // Keep the hash in sync without adding history entries or scrolling.
   $effect(() => {
     if (typeof location === 'undefined') return
+    if (crossPageTarget(rawHash())) return // redirecting to the other page
     const current = tab
     if (location.hash !== `#${current}`) history.replaceState(null, '', `#${current}`)
   })
@@ -73,6 +120,26 @@
   let members = $state<Record<string, Member[]>>({})
   let memberUser = $state<Record<string, string>>({})
   let memberRole = $state<Record<string, string>>({})
+  // Self / last-admin guards for the users list: your own role cannot be
+  // changed and the last enabled admin cannot be demoted, disabled or
+  // deleted. The server enforces the same rules; the UI just avoids
+  // offering actions that are guaranteed to fail.
+  const isSelfUser = (u: User) => (!!me.user_id && u.id === me.user_id) || (!me.user_id && !!me.username && u.username === me.username)
+  const enabledAdminCount = $derived(users.filter((u) => u.role === 'admin' && !u.disabled).length)
+  const isLastAdmin = (u: User) => u.role === 'admin' && !u.disabled && enabledAdminCount <= 1
+  function roleLockReason(u: User): string {
+    if (isSelfUser(u)) return 'You cannot change your own role — ask another admin'
+    if (isLastAdmin(u)) return 'Last admin — promote another user first'
+    return ''
+  }
+  const roleConsequence = (from: string, to: string) =>
+    to === 'admin'
+      ? 'Admins manage everything, including users, teams, API keys and settings.'
+      : from === 'admin'
+        ? 'They lose admin rights immediately and keep only the access their new role allows.'
+        : to === 'member'
+          ? 'Members can manage sites.'
+          : 'Viewers can only read; they can no longer create or change sites.'
   // Two-factor for the signed-in account.
   let totpOn = $state(false)
   let totpSecret = $state('')
@@ -115,7 +182,25 @@
     try {
       const meRes = await api.me().catch(() => null)
       me = meRes ?? {}
-      const [st, g, tk, sl, il] = await Promise.all([api.status(), api.settings(), api.tokens(), api.sites().catch(() => null), api.imports().catch(() => null)])
+      myFirstWeekday = me.first_weekday_user == null ? '' : String(clampFirstWeekday(me.first_weekday_user))
+      if (isProfile) {
+        // My profile loads only per-user endpoints (own tokens, 2FA,
+        // passkeys, sessions) — never the admin-only system settings.
+        const [tp, tk, pk, ss] = await Promise.all([api.totpStatus().catch(() => null), api.tokens().catch(() => null), api.webauthnCredentials().catch(() => null), api.mySessions().catch(() => null)])
+        if (tk) {
+          tokens = tk.tokens
+          envToken = tk.env_token_set
+        }
+        if (tp) totpOn = tp.enabled
+        if (pk) passkeys = pk.credentials
+        if (ss) mySessions = ss.sessions
+        profileLoaded = true
+        return
+      }
+      // Non-admins are bounced to /profile by the effect above; don't call
+      // the admin-only endpoints for them at all.
+      if (me.role && me.role !== 'admin') return
+      const [st, g, tk, sl, il] = await Promise.all([api.status(), api.settings(), api.tokens(true), api.sites().catch(() => null), api.imports().catch(() => null)])
       status = st
       settings = g
       tokens = tk.tokens
@@ -178,6 +263,19 @@
     if (!isHex(hex)) return
     setBaseAccent(hex) // instant preview
     save({ accent: hex })
+  }
+  async function saveMyFirstWeekday(value: string) {
+    myFirstWeekday = value
+    try {
+      const next = await api.updateMe({ first_weekday: value === '' ? null : Number(value) })
+      me = next
+      myFirstWeekday = next.first_weekday_user == null ? '' : String(clampFirstWeekday(next.first_weekday_user))
+      error = ''
+      pushToast(value === '' ? `First day of the week now follows the system default (${weekdayLabel(next.first_weekday_system)}).` : `First day of the week set to ${weekdayLabel(next.first_weekday)}.`)
+    } catch (e: any) {
+      myFirstWeekday = me.first_weekday_user == null ? '' : String(clampFirstWeekday(me.first_weekday_user))
+      error = e.message
+    }
   }
   async function mint() {
     try {
@@ -313,7 +411,7 @@
   }
   async function revoke(t: Token) {
     const ok = await confirmAction({
-      title: `Revoke "${t.name}"?`,
+      title: `Revoke MCP token "${t.name}"?`,
       message: 'Anything using it stops working immediately.',
       confirmLabel: 'Revoke',
     })
@@ -337,7 +435,7 @@
   }
   async function rotateKey(k: APIKey) {
     const ok = await confirmAction({
-      title: `Rotate "${k.name}"?`,
+      title: `Rotate API key "${k.name}"?`,
       message: 'The old secret stops working immediately and the new one is shown once.',
       confirmLabel: 'Rotate',
     })
@@ -353,7 +451,7 @@
   }
   async function revokeKey(k: APIKey) {
     const ok = await confirmAction({
-      title: `Revoke "${k.name}"?`,
+      title: `Revoke API key "${k.name}"?`,
       message: 'Anything using it stops working immediately.',
       confirmLabel: 'Revoke',
     })
@@ -375,10 +473,40 @@
       error = e.message
     }
   }
-  async function setUserRole(u: User, role: string) {
+  async function setUserRole(u: User, role: string, el: HTMLSelectElement) {
+    if (role === u.role || roleLockReason(u)) return
+    el.value = u.role // hold the old value until the change is confirmed
+    const ok = await confirmAction({
+      title: `Change "${u.username}" to ${role}?`,
+      message: roleConsequence(u.role, role),
+      confirmLabel: 'Change role',
+      danger: role === 'admin' || u.role === 'admin',
+    })
+    if (!ok) return
     try {
       const next = await api.updateUser(u.id, { role })
       users = users.map((x) => (x.id === u.id ? next : x))
+      pushToast(`${u.username} is now ${role}.`)
+      error = ''
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+  async function setUserDisabled(u: User) {
+    const disable = !u.disabled
+    if (disable) {
+      const ok = await confirmAction({
+        title: `Disable "${u.username}"?`,
+        message: 'They cannot sign in, and their live sessions end immediately. Their sites and settings stay untouched.',
+        confirmLabel: 'Disable user',
+      })
+      if (!ok) return
+    }
+    try {
+      const next = await api.updateUser(u.id, { disabled: disable })
+      users = users.map((x) => (x.id === u.id ? next : x))
+      pushToast(disable ? `${u.username} disabled.` : `${u.username} enabled.`)
+      error = ''
     } catch (e: any) {
       error = e.message
     }
@@ -386,8 +514,8 @@
   async function removeUser(u: User) {
     const ok = await confirmAction({
       title: `Delete "${u.username}"?`,
-      message: 'Their sessions and team memberships go too.',
-      confirmLabel: 'Delete',
+      message: 'This cannot be undone. Their sessions, passkeys and team memberships are deleted too.',
+      confirmLabel: 'Delete user',
     })
     if (!ok) return
     api
@@ -428,6 +556,31 @@
       members[tid] = (await api.addMember(tid, uid, memberRole[tid] ?? 'member')).members
       memberUser[tid] = ''
       memberModalTid = null
+      error = ''
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+  async function setMemberRole(t: Team, m: Member, role: string, el: HTMLSelectElement) {
+    if (role === m.role) return
+    el.value = m.role // hold the old value until the change is confirmed
+    const demotingOwner = m.role === 'owner' && role !== 'owner'
+    const ok = await confirmAction({
+      title: `Change "${m.username}" to ${role} in "${t.name}"?`,
+      message: demotingOwner
+        ? 'Owners manage this team’s members and settings. They keep member access but lose owner rights.'
+        : role === 'owner'
+          ? 'Owners manage this team’s members and settings.'
+          : role === 'viewer'
+            ? 'Viewers can only read this team’s pinned sites.'
+            : 'Members can manage this team’s pinned sites.',
+      confirmLabel: 'Change role',
+      danger: demotingOwner || role === 'owner',
+    })
+    if (!ok) return
+    try {
+      members[t.id] = (await api.addMember(t.id, m.user_id, role)).members
+      pushToast(`${m.username} is now ${role} in ${t.name}.`)
       error = ''
     } catch (e: any) {
       error = e.message
@@ -485,26 +638,46 @@
       passkeyName = ''
       passkeys = (await api.webauthnCredentials()).credentials
     } catch (e: any) {
-      error = e?.name === 'NotAllowedError' ? 'Passkey setup was cancelled.' : (e.message ?? 'Passkey setup failed.')
+      error = webauthnErrorMessage(e)
     }
   }
-  async function deletePasskey(id: string) {
+  async function deletePasskey(pk: PasskeyCredential) {
+    const ok = await confirmAction({
+      title: `Delete passkey "${pk.name || 'Passkey'}"?`,
+      message: 'You will no longer be able to sign in with it. This cannot be undone.',
+      confirmLabel: 'Delete passkey',
+    })
+    if (!ok) return
     try {
-      await api.deleteWebauthnCredential(id)
-      passkeys = passkeys.filter((p) => p.id !== id)
+      await api.deleteWebauthnCredential(pk.id)
+      passkeys = passkeys.filter((p) => p.id !== pk.id)
     } catch (e: any) {
       error = e.message
     }
   }
-  async function revokeSession(id: string) {
+  async function revokeSession(ss: SessionInfo) {
+    const label = sessionLabel(ss)
+    const where = [label === 'Unknown device' ? '' : label, ss.ip].filter(Boolean).join(' · ') || kindLabel(ss.kind)
+    const ok = await confirmAction({
+      title: 'Sign out this session?',
+      message: `${where} will be signed out immediately.`,
+      confirmLabel: 'Sign out',
+    })
+    if (!ok) return
     try {
-      await api.revokeSession(id)
-      mySessions = mySessions.filter((x) => x.id !== id)
+      await api.revokeSession(ss.id)
+      mySessions = mySessions.filter((x) => x.id !== ss.id)
     } catch (e: any) {
       error = e.message
     }
   }
   async function revokeOtherSessions() {
+    const ok = await confirmAction({
+      title: 'Sign out all other devices?',
+      message: 'Every other session ends now. You stay signed in on this device.',
+      confirmLabel: 'Sign out others',
+    })
+    if (!ok) return
     try {
       await api.revokeAllSessions()
       mySessions = mySessions.filter((x) => x.current)
@@ -527,6 +700,10 @@
   const fmtBytes = (b: number) => (b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + ' GB' : b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB')
   const fmtUptime = (s: number) => (s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}m`)
   const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
+  const kindLabel = (k: string) => (k === 'oidc' ? 'OIDC' : cap(k))
+  // "Chrome on macOS" from the parsed agent; "Unknown device" when the
+  // session was stored without one.
+  const sessionLabel = (ss: SessionInfo) => [ss.browser, ss.os ? (ss.browser ? `on ${ss.os}` : ss.os) : ''].filter(Boolean).join(' ') || 'Unknown device'
   // Effective GeoIP state in one line: configured mode is not enough, a
   // database must actually be loaded for lookups to run.
   const geoStatus = $derived(
@@ -542,8 +719,9 @@
   )
 </script>
 
-{#if status && settings}
-  <h1 class="sr-only">Settings</h1>
+{#if (isProfile && profileLoaded) || (!isProfile && status && settings)}
+  <h1 class="sr-only">{isProfile ? 'My profile' : 'Settings'}</h1>
+  {#if status}
   <div class="metrics">
     <MetricStat label="Websites" value={String(status.sites)} />
     <MetricStat label="Raw events" value={fmtNum(status.raw_events)} />
@@ -552,18 +730,23 @@
     {#if geoip}<MetricStat label="Location" value={geoip.mode === 'off' ? 'Off' : `${cap(geoip.mode)}${geoip.file_path || geoip.has_data ? '' : ' · no DB'}`} />{/if}
     <MetricStat label="Uptime" value={fmtUptime(status.uptime_seconds)} />
   </div>
+  {/if}
 
   <Tabs.Root bind:value={tab} class="settings-tabs">
     <Tabs.List class="settings-tabs-list">
-      <Tabs.Trigger value="general">General</Tabs.Trigger>
-      <Tabs.Trigger value="access">Access</Tabs.Trigger>
-      <Tabs.Trigger value="tokens">Tokens</Tabs.Trigger>
-      {#if isAdmin}<Tabs.Trigger value="keys">Keys</Tabs.Trigger>{/if}
-      {#if isAdmin}<Tabs.Trigger value="users">Users</Tabs.Trigger>{/if}
-      {#if isAdmin}<Tabs.Trigger value="teams">Teams</Tabs.Trigger>{/if}
-      {#if isAdmin}<Tabs.Trigger value="location">Location</Tabs.Trigger>{/if}
+      {#if isProfile}
+        <Tabs.Trigger value="profile">Profile</Tabs.Trigger>
+        <Tabs.Trigger value="tokens">MCP tokens</Tabs.Trigger>
+      {:else}
+        <Tabs.Trigger value="general">General</Tabs.Trigger>
+        <Tabs.Trigger value="api-access">API access</Tabs.Trigger>
+        {#if isAdmin}<Tabs.Trigger value="users">Users</Tabs.Trigger>{/if}
+        {#if isAdmin}<Tabs.Trigger value="teams">Teams</Tabs.Trigger>{/if}
+        {#if isAdmin}<Tabs.Trigger value="location">Location</Tabs.Trigger>{/if}
+      {/if}
     </Tabs.List>
 
+    {#if !isProfile && status && settings}
     <Tabs.Content value="general">
       <div class="tab-stack">
 <section class="card">
@@ -581,6 +764,15 @@
         <div class="hint">Shown as the wordmark in the header and the browser tab</div>
       </div>
       <div class="ctl"><Input value={settings.title} placeholder="Umago" aria-label="Title" oninput={(e) => save({ title: e.currentTarget.value }, 'title', 400)} /></div>
+    </div>
+    <div class="setting">
+      <div class="text">
+        <div class="label">First day of the week</div>
+        <div class="hint">Default weekday order in the Activity heatmap. Users can override it in My profile; shared dashboards use this.</div>
+      </div>
+      <select aria-label="First day of the week" value={String(clampFirstWeekday(settings.first_weekday))} onchange={(e) => save({ first_weekday: Number(e.currentTarget.value) })}>
+        {#each WEEKDAYS as d (d.value)}<option value={d.value}>{d.label}</option>{/each}
+      </select>
     </div>
   </section>
 
@@ -666,10 +858,28 @@
   </section>
       </div>
     </Tabs.Content>
+    {/if}
 
-    <Tabs.Content value="access">
+    {#if isProfile}
+    <Tabs.Content value="profile">
 <section class="card">
-    <h2 class="card-title">Access</h2>
+    <h2 class="card-title">My profile</h2>
+    <div class="setting">
+      <div class="text">
+        <div class="label">Signed in as</div>
+        <div class="hint">{me.username || '-'}{me.role ? ` · ${me.role}` : ''} — these security settings apply to this account only</div>
+      </div>
+    </div>
+    <div class="setting">
+      <div class="text">
+        <div class="label">First day of the week</div>
+        <div class="hint">{me.user_id ? `Orders weekdays in your Activity heatmap. “Follow the system default” uses ${weekdayLabel(me.first_weekday_system)} for everyone.` : 'Orders weekdays in your Activity heatmap. Sign in as a user to override the system default.'}</div>
+      </div>
+      <select aria-label="First day of the week" value={myFirstWeekday} disabled={!me.user_id} onchange={(e) => saveMyFirstWeekday(e.currentTarget.value)}>
+        <option value="">Follow the system default ({weekdayLabel(me.first_weekday_system)})</option>
+        {#each WEEKDAYS as d (d.value)}<option value={d.value}>{d.label}</option>{/each}
+      </select>
+    </div>
     <div class="setting">
       <div class="text">
         <div class="label">Two-factor authentication</div>
@@ -689,17 +899,11 @@
         <pre class="config">{backupCodes.join('\n')}</pre>
       </div>
     {/if}
-    <div class="setting">
-      <div class="text">
-        <div class="label">Signed in as</div>
-        <div class="hint">{me.username || '-'}{me.role ? ` · ${me.role}` : ''}</div>
-      </div>
-    </div>
     {#if supportsWebAuthn()}
     <div class="setting">
       <div class="text">
         <div class="label">Passkeys</div>
-        <div class="hint">Phishing-resistant sign-in with Touch ID, Face ID or a security key. A passkey sign-in does not need the TOTP code.</div>
+        <div class="hint">Phishing-resistant sign-in with Touch ID, Face ID, a security key or a browser extension such as Bitwarden. A passkey sign-in does not need the TOTP code. Extension authenticators need an HTTPS origin (http://localhost also works).</div>
       </div>
       <div class="ctl narrow"><Input bind:value={passkeyName} placeholder="Passkey name (optional)" aria-label="Passkey name" /></div>
       <Button variant="secondary" size="sm" onclick={registerPasskey}>Add passkey</Button>
@@ -710,42 +914,53 @@
           <div class="name">{pk.name || 'Passkey'}</div>
           <div class="hint">added <span title={pk.created_at}>{fmtAgo(pk.created_at)}</span>{#if pk.last_used_at} · last used {fmtAgo(pk.last_used_at)}{/if}</div>
         </div>
-        <button type="button" class="plain remove" title="Delete passkey" aria-label="Delete passkey" onclick={() => deletePasskey(pk.id)}>×</button>
+        <button type="button" class="plain remove" title="Delete passkey" aria-label="Delete passkey" onclick={() => deletePasskey(pk)}>×</button>
       </div>
     {/each}
     {/if}
-    <div class="setting">
+    <div class="setting sessions-head">
       <div class="text">
         <div class="label">Active sessions</div>
         <div class="hint">Devices signed in to your account. Revoking one signs it out everywhere.</div>
       </div>
       {#if mySessions.length > 1}<Button variant="secondary" size="sm" onclick={revokeOtherSessions}>Sign out others</Button>{/if}
     </div>
+    {#if mySessions.length > 0}
+    <div class="sessions-list">
     {#each mySessions as ss (ss.id)}
-      <div class="row">
+      <div class="row session">
+        {#if ss.device}
+          <BrandIcon kind="device" name={ss.device} size={30} />
+        {:else}
+          <span class="glyph-unknown" style="width: 30px; height: 30px" aria-hidden="true"></span>
+        {/if}
         <div class="text">
-          <div class="name">{ss.kind}{#if ss.current} · this device{/if}</div>
-          <div class="hint">{ss.ip ? `${ss.ip} · ` : ''}{ss.user_agent || 'Unknown device'} · since {fmtAgo(ss.created_at)}</div>
+          <div class="name session-name" title={ss.user_agent || undefined}>
+            {#if ss.browser}<span class="brand-bit"><BrandIcon kind="browser" name={ss.browser} size={15} />{ss.browser}</span>{/if}
+            {#if ss.browser && ss.os}<span class="on">on</span>{/if}
+            {#if ss.os}<span class="brand-bit"><BrandIcon kind="os" name={ss.os} size={15} />{ss.os}</span>{/if}
+            {#if !ss.browser && !ss.os}Unknown device{/if}
+            <span class="pill">{kindLabel(ss.kind)}</span>
+            {#if ss.current}<span class="pill current">This device</span>{/if}
+          </div>
+          <div class="hint mono">{#if ss.ip}{ss.ip} · {/if}<span title={ss.created_at}>Signed in {fmtExact(ss.created_at)} ({fmtAgo(ss.created_at)})</span>{#if ss.expires_at}<span class="session-expires" title={ss.expires_at}>Expires {fmtExact(ss.expires_at)} ({fmtUntil(ss.expires_at)})</span>{/if}</div>
         </div>
-        {#if !ss.current}<button type="button" class="plain remove" title="Revoke session" aria-label="Revoke session" onclick={() => revokeSession(ss.id)}>×</button>{/if}
+        {#if !ss.current}<Button variant="secondary" size="sm" aria-label={`Sign out ${sessionLabel(ss)} session${ss.ip ? ` (${ss.ip})` : ''}`} onclick={() => revokeSession(ss)}>Sign out</Button>{/if}
       </div>
     {/each}
+    </div>
+    {/if}
+    {#if mySessions.length === 0}<div class="empty">No active sessions found for this account.</div>{/if}
   </section>
     </Tabs.Content>
+    {/if}
 
+    {#if isProfile}
     <Tabs.Content value="tokens">
 <section class="card">
-    <h2 class="card-title">MCP{#if saveState !== 'idle'}<span class="save-state">{saveState === 'saving' ? 'Saving…' : `Saved ${savedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</h2>
-    <div class="setting">
-      <div class="text">
-        <div class="label">MCP endpoint</div>
-        <div class="hint">Lets an AI agent read your analytics at <code>{mcpURL}</code>. Tokens minted below and the admin login work there{envToken ? ', as does UMAGO_MCP_TOKEN from the environment' : ''}.</div>
-      </div>
-      <Switch checked={settings.mcp_enabled} label="MCP endpoint" onchange={(v) => save({ mcp_enabled: v })} />
-    </div>
-    <div class="tokens">
-      <div class="label">API tokens</div>
-      <div class="hint">Read-only. Each token is shown once when minted; only a hash is kept.</div>
+    <h2 class="card-title">MCP tokens</h2>
+    <div class="hint intro">Read-only tokens for AI agents at the MCP endpoint (<code>{mcpURL}</code>). They belong to <strong>your</strong> account{me.username ? ` (${me.username})` : ''} — other users never see them here. The endpoint itself is switched on by an admin in <a href="/settings#api-access">System settings → API access</a>{envToken ? '; UMAGO_MCP_TOKEN from the environment works there too' : ''}. Tokens are also accepted on <code>GET /api/v1</code> requests, but never on anything that writes. Each token is shown once when created; only a hash is kept.</div>
+    <div class="tokens" style="padding-top: 0">
       {#if minted}
         <div class="minted" transition:panel>
           <div class="code">
@@ -761,71 +976,132 @@
       {#each tokens as t (t.id)}
         <div class="row" animate:reorder transition:panel>
           <div class="text">
-            <div class="name">{t.name}</div>
+            <div class="name">{t.name} <span class="pill">Read-only</span></div>
             <div class="hint mono">{t.prefix}… · <span title={t.created_at}>created {fmtExact(t.created_at)} ({fmtAgo(t.created_at)})</span>{#if t.last_used_at}<span title={t.last_used_at}>{' · '}last used {fmtExact(t.last_used_at)} ({fmtAgo(t.last_used_at)})</span>{:else}{' · '}never used{/if}</div>
           </div>
-          <button type="button" class="plain remove" title="Revoke" aria-label="Revoke token" onclick={() => revoke(t)}>×</button>
+          <button type="button" class="plain remove" title="Revoke" aria-label="Revoke MCP token" onclick={() => revoke(t)}>×</button>
         </div>
       {/each}
-      <div class="list-actions">
-        <Button variant="secondary" size="sm" onclick={() => (showMintToken = true)}>Mint token</Button>
-      </div>
+      {#if tokens.length === 0 && !minted}<div class="empty">No MCP tokens yet. Create one to connect an AI agent — the secret is shown only once, so paste it into your agent's config right away.</div>{/if}
+      {#if me.role === 'viewer'}
+        <div class="hint">Viewers are read-only and cannot create MCP tokens. Ask a member or admin to create one for their own account, or ask an admin to upgrade your role.</div>
+      {:else}
+        <div class="list-actions">
+          <Button variant="secondary" size="sm" onclick={() => (showMintToken = true)}>New MCP token</Button>
+        </div>
+      {/if}
     </div>
   </section>
     </Tabs.Content>
+    {/if}
 
-    {#if isAdmin}
-      <Tabs.Content value="keys">
+    {#if !isProfile && status && settings}
+    <Tabs.Content value="api-access">
 <section class="card">
-      <h2 class="card-title">API keys</h2>
-      <div class="tokens" style="padding-top: 0">
-        <div class="hint">Full access, unlike the read-only MCP tokens above. Each secret is shown once; rotate replaces it in place.</div>
+    <h2 class="card-title">API access{#if saveState !== 'idle'}<span class="save-state">{saveState === 'saving' ? 'Saving…' : `Saved ${savedAt?.toLocaleTimeString() ?? ''}`}</span>{/if}</h2>
+    <div class="hint intro">Two kinds of credential exist, and they are not interchangeable: an MCP token connects an AI agent but can never write — each user creates and manages their own in <a href="/profile#tokens">My profile → MCP tokens</a>, and the overview below lets admins revoke any of them. An API key drives scripts and CI through the REST API but cannot connect to the MCP endpoint; API keys are created here.</div>
+    <div class="compare-wrap">
+      <table class="compare">
+        <caption class="sr-only">MCP tokens compared with API keys</caption>
+        <thead>
+          <tr><th scope="col"><span class="sr-only">Property</span></th><th scope="col">MCP token <span class="mono">umago_tok_…</span></th><th scope="col">API key <span class="mono">umago_key_…</span></th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">For</th><td>AI agents, via the MCP endpoint</td><td>Scripts, CI and integrations, via the REST API</td></tr>
+          <tr><th scope="row">Reads analytics</th><td>Yes — MCP tools and <code>GET /api/v1</code></td><td>Yes — <code>GET /api/v1</code></td></tr>
+          <tr><th scope="row">Writes</th><td>Never</td><td>Yes, unless the key's scope is read-only</td></tr>
+          <tr><th scope="row">Works at <code>/mcp</code></th><td>Yes</td><td>No — use an MCP token for AI agents</td></tr>
+          <tr><th scope="row">Rotate secret</th><td>No — revoke it and create a new token</td><td>Yes — Rotate keeps its name and scopes</td></tr>
+          <tr><th scope="row">Who can create</th><td>Any signed-in user (own tokens, in My profile)</td><td>Admins only</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="cred-block">
+    <div class="setting">
+      <div class="text">
+        <div class="label">MCP endpoint</div>
+        <div class="hint">Lets an AI agent read your analytics at <code>{mcpURL}</code>. MCP tokens (created in My profile) and the admin login work there{envToken ? ', as does UMAGO_MCP_TOKEN from the environment' : ''}.</div>
+      </div>
+      <Switch checked={settings.mcp_enabled} label="MCP endpoint" onchange={(v) => save({ mcp_enabled: v })} />
+    </div>
+    <div class="tokens">
+      <div class="label">MCP tokens — all users</div>
+      <div class="hint">Every user's MCP token, including legacy ones minted before tokens belonged to an account. Users manage their own in <a href="/profile#tokens">My profile</a>; admins revoke here. Only a hash is kept, so revoking is permanent — the owner must create a new token.</div>
+      {#each tokens as t (t.id)}
+        <div class="row" animate:reorder transition:panel>
+          <div class="text">
+            <div class="name">{t.name} <span class="pill">{t.username || (t.user_id ? 'Unknown user' : 'Legacy — no owner')}</span></div>
+            <div class="hint mono">{t.prefix}… · <span title={t.created_at}>created {fmtExact(t.created_at)} ({fmtAgo(t.created_at)})</span>{#if t.last_used_at}<span title={t.last_used_at}>{' · '}last used {fmtExact(t.last_used_at)} ({fmtAgo(t.last_used_at)})</span>{:else}{' · '}never used{/if}</div>
+          </div>
+          <button type="button" class="plain remove" title="Revoke" aria-label={`Revoke MCP token ${t.name}`} onclick={() => revoke(t)}>×</button>
+        </div>
+      {/each}
+      {#if tokens.length === 0}<div class="empty">No MCP tokens have been created yet. Users create their own in My profile → MCP tokens.</div>{/if}
+    </div>
+    </div>
+    {#if isAdmin}
+    <div class="cred-block tokens" id="api-keys">
+      <div class="label">API keys for scripts and CI</div>
+        <div class="hint">For the REST API (<code>/api/v1</code>), not the MCP endpoint. Full access unless you choose the read-only scope. Each secret is shown once; Rotate replaces it in place, keeping the name and scopes. Admins only.</div>
         {#if mintedKey}
           <div class="minted">
             <div class="code">
               <span class="snippet">{mintedKey.secret}</span>
               <button type="button" class="copy" onclick={() => copyFeedback.copy(mintedKey!.secret, 'minted-key')}>{copyFeedback.copied === 'minted-key' ? 'Copied' : 'Copy'}</button>
             </div>
-            <div class="hint">This is the only time "{mintedKey.name}" is shown.</div>
+            <div class="hint">This is the only time "{mintedKey.name}" is shown. Store it in your script or CI secret store now.</div>
             <button type="button" class="plain" onclick={() => (mintedKey = null)}>Done</button>
           </div>
         {/if}
         {#each keys as k (k.id)}
           <div class="row">
             <div class="text">
-              <div class="name">{k.name} <span class="hint">· {k.scopes}</span></div>
+              <div class="name">{k.name} <span class="pill" title={`Scopes: ${k.scopes}`}>{k.scopes === 'read' ? 'Read-only' : k.scopes}</span></div>
               <div class="hint mono">{k.prefix}… · <span title={k.created_at}>created {fmtExact(k.created_at)} ({fmtAgo(k.created_at)})</span>{#if k.rotated_at}<span title={k.rotated_at}>{' · '}rotated {fmtExact(k.rotated_at)} ({fmtAgo(k.rotated_at)})</span>{/if}{#if k.last_used_at}<span title={k.last_used_at}>{' · '}last used {fmtExact(k.last_used_at)} ({fmtAgo(k.last_used_at)})</span>{:else}{' · '}never used{/if}</div>
             </div>
             <div class="row-actions">
-              <button type="button" class="plain" title="Rotate" aria-label="Rotate key" onclick={() => rotateKey(k)}>Rotate</button>
-              <button type="button" class="plain remove" title="Revoke" aria-label="Revoke key" onclick={() => revokeKey(k)}>×</button>
+              <button type="button" class="plain" title="Rotate" aria-label="Rotate API key" onclick={() => rotateKey(k)}>Rotate</button>
+              <button type="button" class="plain remove" title="Revoke" aria-label="Revoke API key" onclick={() => revokeKey(k)}>×</button>
             </div>
           </div>
         {/each}
+        {#if keys.length === 0 && !mintedKey}<div class="empty">No API keys yet. Create one for a script or CI job that needs the REST API — the secret is shown only once, so store it in your secret manager right away.</div>{/if}
         <div class="list-actions">
-          <Button size="sm" onclick={() => (showMintKey = true)}>Mint key</Button>
+          <Button size="sm" onclick={() => (showMintKey = true)}>New API key</Button>
         </div>
-      </div>
-    </section>
-      </Tabs.Content>
+    </div>
+    {:else}
+    <div class="cred-block" id="api-keys">
+      <div class="label">API keys for scripts and CI</div>
+      <div class="hint">API keys can only be created and revoked by admins. If a script needs your analytics, ask an admin for a key — or use your own MCP token in <a href="/profile#tokens">My profile</a> for read-only access from an AI agent.</div>
+    </div>
+    {/if}
+  </section>
+    </Tabs.Content>
+    {/if}
 
+    {#if isAdmin && !isProfile && status && settings}
       <Tabs.Content value="users">
 <section class="card">
       <h2 class="card-title">Users</h2>
-      <div class="hint">Admins manage everything, members manage sites, viewers only read. The env account is bootstrapped as an admin.</div>
+      <div class="hint">Admins manage everything, members manage sites, viewers only read. The env account is bootstrapped as an admin. You cannot change your own role, disable or delete your own account — and the last admin cannot be demoted, disabled or deleted.</div>
       {#each users as u (u.id)}
-        <div class="row">
+        {@const lock = roleLockReason(u)}
+        <div class="row" class:dimmed={u.disabled}>
           <div class="text">
-            <div class="name">{u.username}{u.totp_enabled ? ' · 2FA' : ''}</div>
-            <div class="hint mono"><span title={u.created_at}>since {fmtExact(u.created_at)} ({fmtAgo(u.created_at)})</span></div>
+            <div class="name">{u.username}{#if isSelfUser(u)} <span class="pill" title="This is you">you</span>{/if}{#if u.totp_enabled} <span class="pill" title="Two-factor authentication is on">2FA</span>{/if}{#if u.disabled} <span class="pill">Disabled</span>{/if}</div>
+            <div class="hint mono"><span title={u.created_at}>since {fmtExact(u.created_at)} ({fmtAgo(u.created_at)})</span>{#if u.email} · {u.email}{/if}{#if u.last_login_at}<span title={u.last_login_at}> · last login {fmtAgo(u.last_login_at)}</span>{/if}</div>
           </div>
           <div class="row-actions">
-            <select value={u.role} aria-label="Role" onchange={(e) => setUserRole(u, e.currentTarget.value)}>
+            <select value={u.role} disabled={!!lock} title={lock || 'Change role'} aria-label={`Role for ${u.username}`} onchange={(e) => setUserRole(u, e.currentTarget.value, e.currentTarget)}>
               <option value="admin">admin</option>
               <option value="member">member</option>
               <option value="viewer">viewer</option>
             </select>
-            <button type="button" class="plain remove" title="Delete" aria-label="Delete user" onclick={() => removeUser(u)}>×</button>
+            {#if !isSelfUser(u)}
+              <button type="button" class="plain" disabled={!!lock && !u.disabled} title={u.disabled ? 'Enable this user' : lock || 'Disable this user'} aria-label={`${u.disabled ? 'Enable' : 'Disable'} user ${u.username}`} onclick={() => setUserDisabled(u)}>{u.disabled ? 'Enable' : 'Disable'}</button>
+              {#if !isLastAdmin(u)}<button type="button" class="plain remove" title="Delete user" aria-label={`Delete user ${u.username}`} onclick={() => removeUser(u)}>×</button>{/if}
+            {/if}
           </div>
         </div>
       {/each}
@@ -849,21 +1125,26 @@
             <button type="button" class="plain remove" title="Delete team" aria-label="Delete team" onclick={() => removeTeam(t)}>×</button>
           </div>
           {#each members[t.id] ?? [] as m (`${m.user_id}`)}
+            {@const soleOwner = m.role === 'owner' && (members[t.id] ?? []).filter((x) => x.role === 'owner').length <= 1}
             <div class="row sub">
               <div class="hint">{m.username}</div>
               <div class="row-actions">
-                <select value={m.role} aria-label="Team role" onchange={(e) => api.addMember(t.id, m.user_id, e.currentTarget.value).then((r) => (members[t.id] = r.members)).catch((err: any) => (error = err.message))}>
+                <select value={m.role} disabled={soleOwner} title={soleOwner ? 'Last owner — promote another member first' : 'Change team role'} aria-label={`Team role for ${m.username}`} onchange={(e) => setMemberRole(t, m, e.currentTarget.value, e.currentTarget)}>
                   <option value="owner">owner</option>
                   <option value="manager">manager</option>
                   <option value="member">member</option>
                   <option value="viewer">viewer</option>
                 </select>
-                <button type="button" class="plain remove" title="Remove" aria-label="Remove member" onclick={() => removeMember(t.id, m)}>×</button>
+                <button type="button" class="plain remove" title="Remove member" aria-label={`Remove ${m.username} from team`} onclick={() => removeMember(t.id, m)}>×</button>
               </div>
             </div>
           {/each}
           <div class="list-actions">
-            <Button variant="secondary" size="sm" onclick={() => (memberModalTid = t.id)}>Add member</Button>
+            <Button variant="secondary" size="sm" onclick={() => {
+              memberUser[t.id] = ''
+              memberRole[t.id] = 'member'
+              memberModalTid = t.id
+            }}>Add member</Button>
           </div>
         </div>
       {/each}
@@ -953,8 +1234,8 @@
     {/if}
   </Tabs.Root>
 
-{#if showMintToken}
-  <Modal title="Mint API token" subtitle="Read-only. The secret is shown once." onclose={() => (showMintToken = false)}>
+{#if isProfile && showMintToken}
+  <Modal title="New MCP token" subtitle="Read-only, for AI agents at the MCP endpoint. The secret is shown once." onclose={() => (showMintToken = false)}>
     <form
       class="modal-form"
       onsubmit={(e) => {
@@ -962,17 +1243,18 @@
         mint()
       }}
     >
-      <Input bind:value={tokenName} placeholder="Name, e.g. Claude" aria-label="Token name" />
+      <Input bind:value={tokenName} placeholder="Name, e.g. Claude" aria-label="MCP token name" />
+      {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={() => (showMintToken = false)}>Cancel</Button>
-        <Button type="submit" size="sm">Mint token</Button>
+        <Button type="submit" size="sm">Create MCP token</Button>
       </div>
     </form>
   </Modal>
 {/if}
 
 {#if showMintKey}
-  <Modal title="Mint API key" subtitle="Full access. The secret is shown once." onclose={() => (showMintKey = false)}>
+  <Modal title="New API key" subtitle="For scripts and CI via the REST API — not the MCP endpoint. The secret is shown once." onclose={() => (showMintKey = false)}>
     <form
       class="modal-form"
       onsubmit={(e) => {
@@ -980,12 +1262,12 @@
         mintKey()
       }}
     >
-      <Input bind:value={keyName} placeholder="Name, e.g. CI" aria-label="Key name" />
-      <select bind:value={keyScopes} aria-label="Key scopes"><option value="read,write">read + write</option><option value="read">read</option></select>
+      <Input bind:value={keyName} placeholder="Name, e.g. CI deploy script" aria-label="API key name" />
+      <select bind:value={keyScopes} aria-label="API key scopes"><option value="read,write">Can read and write</option><option value="read">Read-only</option></select>
       {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
         <Button variant="secondary" size="sm" type="button" onclick={() => (showMintKey = false)}>Cancel</Button>
-        <Button type="submit" size="sm">Mint key</Button>
+        <Button type="submit" size="sm">Create API key</Button>
       </div>
     </form>
   </Modal>
@@ -1046,7 +1328,10 @@
         addMember(mtid)
       }}
     >
-      <Input bind:value={memberUser[mtid]} placeholder="User id" aria-label="User id" mono />
+      <select bind:value={memberUser[mtid]} aria-label="User">
+        <option value="" disabled>Choose a user</option>
+        {#each users.filter((x) => !(members[mtid] ?? []).some((m) => m.user_id === x.id)) as u (u.id)}<option value={u.id}>{u.username}</option>{/each}
+      </select>
       <select bind:value={memberRole[mtid]} aria-label="Member role"><option value="member">member</option><option value="manager">manager</option><option value="owner">owner</option><option value="viewer">viewer</option></select>
       {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="modal-actions">
@@ -1077,7 +1362,9 @@
 {/if}
 {/if}
 
+{#if status}
 <footer class="version">Umago {status.version === 'dev' ? 'dev' : `v${status.version.replace(/^v/, '')}`} · <a href="https://github.com/philippdormann/umago" target="_blank" rel="noopener" aria-label="Umago GitHub repository (opens in new tab)">GitHub <span aria-hidden="true" class="ext">↗</span></a></footer>
+{/if}
 
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
 {:else if error}
@@ -1113,8 +1400,36 @@
   .mono { font: var(--up-type-code); }
   .ctl { width: 220px; flex-shrink: 0; }
   .tokens { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
+  .intro { margin-bottom: 4px; }
+  .compare-wrap { overflow-x: auto; padding-top: 6px; }
+  .compare { border-collapse: collapse; width: 100%; font: var(--up-type-meta); color: var(--up-text-secondary); }
+  .compare th, .compare td { border-top: 1px solid var(--up-border-hairline); padding: 8px 10px; text-align: left; vertical-align: top; }
+  .compare thead th { border-top: none; color: var(--up-ink); font-weight: 600; }
+  .compare tbody th { color: var(--up-text-muted); font-weight: 400; white-space: nowrap; }
+  .compare code { font: var(--up-type-code); }
+  .cred-block { border-top: 1px solid var(--up-border-hairline); margin-top: 10px; padding-top: 4px; scroll-margin-top: 12px; }
+  .pill { display: inline-flex; align-items: center; border: 1px solid var(--up-control-border); border-radius: 999px; padding: 1px 8px; font: var(--up-type-meta); color: var(--up-text-secondary); background: var(--up-bg-hover); vertical-align: middle; white-space: nowrap; }
+  .empty { border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-control); background: var(--up-bg-hover); padding: 12px; font: var(--up-type-meta); color: var(--up-text-muted); line-height: 1.5; }
   .totp-qr { width: 160px; height: 160px; background: #fff; padding: 8px; border-radius: 8px; border: 1px solid var(--up-border-hairline); }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--up-border-hairline); }
+  /* Sessions read as one sub-list under their header: the header drops its
+     border-bottom and the panel's top border is the only separator above the
+     first row; rows keep hairlines only between each other. */
+  .setting.sessions-head { border-bottom: none; padding-bottom: 8px; }
+  .sessions-list { display: flex; flex-direction: column; border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-control); background: var(--up-bg-hover); padding: 2px 12px; }
+  .sessions-list .row:first-child { border-top: none; }
+  .session { gap: 12px; }
+  .session .text { flex: 1; }
+  .session-expires { display: block; }
+  .session-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .brand-bit { display: inline-flex; align-items: center; gap: 5px; }
+  .session-name .on { color: var(--up-text-faint); font-weight: 400; }
+  .pill.current { border-color: var(--up-accent); color: var(--up-accent); background: var(--up-accent-tint); font-weight: 600; }
+  .glyph-unknown { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--up-accent-tint); flex-shrink: 0; }
+  .row.dimmed { opacity: 0.55; }
+  .plain:disabled { cursor: not-allowed; opacity: 0.5; }
+  .plain:disabled:hover { color: var(--up-text-muted); }
+  select:disabled { cursor: not-allowed; opacity: 0.6; }
   .plain { background: none; border: none; padding: 0; cursor: pointer; font: var(--up-type-ui); color: var(--up-text-muted); }
   .plain:hover { color: var(--up-ink); }
   .remove { font-size: 16px; color: var(--up-text-faint); line-height: 1; }

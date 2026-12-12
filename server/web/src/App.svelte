@@ -19,6 +19,10 @@
   let authRequired = $state(false)
   let needsLogin = $state<boolean | null>(null)
   let title = $state('Umago')
+  // Role from /auth/me: the system-settings gear is admins-only (an empty
+  // role in open mode counts as admin, matching the settings page itself).
+  let meRole = $state('')
+  const showSystemSettings = $derived(!meRole || meRole === 'admin')
 
   // Accent and title are public so the login screen matches too. The accent
   // needs no re-derivation on an OS theme flip: accent.ts stores both theme
@@ -39,6 +43,7 @@
     try {
       const me = await api.me()
       authRequired = me.auth_required
+      meRole = me.role ?? ''
       needsLogin = me.auth_required && !me.authenticated
     } catch {
       needsLogin = true
@@ -51,6 +56,7 @@
   })
   async function signOut() {
     await api.logout().catch(() => {})
+    meRole = ''
     needsLogin = true
   }
   const route = $derived(router.route)
@@ -63,7 +69,7 @@
     main.scrollIntoView()
   }
   const ROUTE_TITLES: Record<string, string> = {
-    sites: 'Websites', site: 'Analytics', people: 'People', settings: 'Settings',
+    sites: 'Websites', site: 'Analytics', people: 'People', settings: 'Settings', profile: 'My profile',
     share: 'Shared dashboard', notfound: 'Not found',
   }
   // Move focus into the boundary fallback so screen readers announce the error.
@@ -89,11 +95,16 @@
 <a href="#main" class="skip-link" onclick={skipToMain}>Skip to content</a>
 <div class="page" class:wide={route.name === 'site'}>
   <header>
-    <a href="/" onclick={link} class="brand"><Logo {title} crumb={route.name === 'site' ? 'Analytics' : route.name === 'settings' ? 'Settings' : ''} /></a>
+    <a href="/" onclick={link} class="brand"><Logo {title} crumb={route.name === 'site' ? 'Analytics' : route.name === 'settings' ? 'Settings' : route.name === 'profile' ? 'My profile' : ''} /></a>
     <div class="right">
       {#if route.name !== 'sites'}<a href="/" onclick={link}>← Websites</a>{/if}
-      {#if needsLogin === false && route.name !== 'settings'}
-        <a href="/settings" onclick={link} class="gear" title="Settings" aria-label="Settings">
+      {#if needsLogin === false && route.name !== 'profile'}
+        <a href="/profile" onclick={link} class="gear" title="My profile" aria-label="My profile">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
+        </a>
+      {/if}
+      {#if needsLogin === false && showSystemSettings && route.name !== 'settings'}
+        <a href="/settings" onclick={link} class="gear" title="System settings" aria-label="System settings">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 8.9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 8.9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 8.9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
         </a>
       {/if}
@@ -118,6 +129,8 @@
               <People id={route.params.id} />
             {:else if route.name === 'settings'}
               <Settings ontitle={(t) => (title = t || 'Umago')} />
+            {:else if route.name === 'profile'}
+              <Settings section="profile" ontitle={(t) => (title = t || 'Umago')} />
             {:else}
               <p class="muted">Nothing here. <a href="/" onclick={link}>Back to websites</a>.</p>
             {/if}
