@@ -414,6 +414,18 @@
         "responses": { "204": { "description": "reset" } }
       }
     },
+    "/api/v1/sites/{id}/export": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Export one site and its daily rollups as JSON",
+        "description": "Downloads the site plus its daily_stats rows (same row shape as GET /api/v1/export, filtered to this site) as umago-export-<domain>-<yyyymmdd>.json. Requires access to the site; public share links are refused.",
+        "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
+        "responses": {
+          "200": { "description": "export file", "content": { "application/json": { "schema": { "type": "object", "properties": { "site": { "$ref": "#/components/schemas/Site" }, "daily_stats": { "type": "array", "items": { "type": "object" } } } } } } },
+          "404": { "description": "no such site", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
     "/api/v1/sites/{id}/funnels": {
       "get": {
         "tags": ["analytics"],

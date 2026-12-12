@@ -1428,6 +1428,10 @@
         </Modal>
       {/if}
       <div class="setting">
+        <div class="text"><div class="label">Export</div><div class="hint">This site and its daily rollups as one JSON file. Download one before resetting.</div></div>
+        <a class="btn" href={`/api/v1/sites/${id}/export`} download>Download</a>
+      </div>
+      <div class="setting">
         <div class="text"><div class="label">Reset data</div><div class="hint">Deletes every event and rollup for this site. The site, links and funnels stay.</div></div>
         <Button variant="danger" size="sm" onclick={resetData}>Reset</Button>
       </div>
