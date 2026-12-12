@@ -42,6 +42,13 @@ func Handler() http.Handler {
 				return
 			}
 		}
+		// A missing build asset must not fall back to index.html: serving HTML
+		// where JS/CSS was requested fails later and far less obviously (e.g.
+		// MapLibre's worker dying on a wrong-MIME module script).
+		if strings.HasPrefix(p, "/assets/") {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Cache-Control", "no-cache")
 		if !built {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
