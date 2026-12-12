@@ -3,10 +3,13 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/philippdormann/umago/server/internal/secret"
 )
 
 // Config is the full server configuration.
@@ -97,6 +100,54 @@ type Config struct {
 	// ReportTimezone is the IANA location that decides when weekly (Monday)
 	// and monthly (1st) reports are due and bounds their periods.
 	ReportTimezone string
+
+	// AllowOpen explicitly permits running without any admin login. Without
+	// it, Load refuses to start when no admin credentials are configured:
+	// an accidentally open dashboard must be a decision, not a default.
+	AllowOpen bool
+
+	// MetricsToken, when set, gates GET /metrics for Prometheus scrapes
+	// (Authorization: Bearer <token>). Empty disables the endpoint.
+	MetricsToken string
+
+	// InstanceID names this process in the leader lease table. Empty means
+	// a random id per boot. Stable ids help operators spot flapping.
+	InstanceID string
+	// LeaderElection runs the single-leader lease for background work
+	// (rollups, pruning, syncs, mail). Load defaults it on for Postgres
+	// (the multi-instance backend) and off for single-file SQLite unless
+	// UMAGO_LEADER_ELECTION says otherwise.
+	LeaderElection bool
+
+	// BaseURL is the public origin (https://umago.example.com), used to
+	// build the OIDC redirect URI and WebAuthn origins when proxies do not
+	// pass trustworthy headers. Empty derives both from the request.
+	BaseURL string
+
+	// WebAuthn (passkeys). RPID defaults to the request host; Origins to
+	// the request origin (or BaseURL). Explicit values pin them for HA
+	// setups behind a load balancer.
+	WebAuthnRPID    string
+	WebAuthnRPName  string
+	WebAuthnOrigins []string
+
+	// OIDC single sign-on. All of Issuer/ClientID/ClientSecret must be set
+	// together; RedirectURL defaults to <BaseURL>/api/v1/auth/oidc/callback
+	// and then to the request origin. GroupAdmins/GroupMembers list the
+	// IdP groups (in GroupClaim, default "groups") that map to the global
+	// admin/member roles; everyone else gets DefaultRole. SyncTeams joins
+	// the user to a same-named team per group.
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
+	OIDCRedirectURL  string
+	OIDCScope        string
+	OIDCAutoCreate   bool
+	OIDCDefaultRole  string
+	OIDCGroupClaim   string
+	OIDCAdminGroups  []string
+	OIDCMemberGroups []string
+	OIDCSyncTeams    bool
 }
 
 // Load reads configuration from the environment, applying defaults.
@@ -169,6 +220,84 @@ func Load() (Config, error) {
 	if c.AdminPassword != "" && len(c.AdminPassword) < 8 {
 		return c, fmt.Errorf("UMAGO_ADMIN_PASSWORD must be at least 8 characters")
 	}
+	if isWeakPassword(c.AdminPassword) {
+		return c, fmt.Errorf("UMAGO_ADMIN_PASSWORD is a well-known default; choose a unique password")
+	}
+	allowOpen, err := envBool("UMAGO_ALLOW_OPEN", false)
+	if err != nil {
+		return c, err
+	}
+	c.AllowOpen = allowOpen
+	if c.AdminUser == "" && !c.AllowOpen {
+		return c, fmt.Errorf("no admin login configured: set UMAGO_ADMIN_USER and UMAGO_ADMIN_PASSWORD, or set UMAGO_ALLOW_OPEN=true to explicitly run without authentication (only behind your own proxy/VPN)")
+	}
+	if c.AdminUser == "" && c.AllowOpen {
+		// Explicit open mode: fine, main logs a loud warning.
+	}
+	c.MetricsToken = strings.TrimSpace(os.Getenv("UMAGO_METRICS_TOKEN"))
+	if c.MetricsToken != "" && len(c.MetricsToken) < 16 {
+		return c, fmt.Errorf("UMAGO_METRICS_TOKEN must be at least 16 characters")
+	}
+	c.InstanceID = strings.TrimSpace(os.Getenv("UMAGO_INSTANCE_ID"))
+	leaderDef := c.DatabaseURL != ""
+	leader, err := envBool("UMAGO_LEADER_ELECTION", leaderDef)
+	if err != nil {
+		return c, err
+	}
+	c.LeaderElection = leader
+	c.BaseURL = strings.TrimRight(strings.TrimSpace(os.Getenv("UMAGO_BASE_URL")), "/")
+	if c.BaseURL != "" {
+		u, perr := url.Parse(c.BaseURL)
+		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return c, fmt.Errorf("UMAGO_BASE_URL must be an http(s) origin, got %q", c.BaseURL)
+		}
+	}
+	if c.EncryptionKey != "" {
+		if _, err := secret.FromString(c.EncryptionKey); err != nil {
+			return c, fmt.Errorf("UMAGO_ENCRYPTION_KEY: %w", err)
+		}
+	}
+	c.WebAuthnRPID = strings.TrimSpace(os.Getenv("UMAGO_WEBAUTHN_RP_ID"))
+	c.WebAuthnRPName = env("UMAGO_WEBAUTHN_RP_NAME", "Umago")
+	if v := strings.TrimSpace(os.Getenv("UMAGO_WEBAUTHN_ORIGINS")); v != "" {
+		for _, o := range strings.Split(v, ",") {
+			if o = strings.TrimSpace(o); o != "" {
+				c.WebAuthnOrigins = append(c.WebAuthnOrigins, o)
+			}
+		}
+	}
+	c.OIDCIssuer = strings.TrimRight(strings.TrimSpace(os.Getenv("UMAGO_OIDC_ISSUER_URL")), "/")
+	c.OIDCClientID = strings.TrimSpace(os.Getenv("UMAGO_OIDC_CLIENT_ID"))
+	c.OIDCClientSecret = strings.TrimSpace(os.Getenv("UMAGO_OIDC_CLIENT_SECRET"))
+	c.OIDCRedirectURL = strings.TrimSpace(os.Getenv("UMAGO_OIDC_REDIRECT_URL"))
+	c.OIDCScope = strings.TrimSpace(os.Getenv("UMAGO_OIDC_SCOPES"))
+	c.OIDCGroupClaim = env("UMAGO_OIDC_GROUP_CLAIM", "groups")
+	c.OIDCDefaultRole = strings.ToLower(strings.TrimSpace(env("UMAGO_OIDC_DEFAULT_ROLE", "viewer")))
+	if c.OIDCDefaultRole != "admin" && c.OIDCDefaultRole != "member" && c.OIDCDefaultRole != "viewer" {
+		return c, fmt.Errorf("UMAGO_OIDC_DEFAULT_ROLE must be admin, member or viewer, got %q", c.OIDCDefaultRole)
+	}
+	autoCreate, err := envBool("UMAGO_OIDC_AUTO_CREATE_USER", true)
+	if err != nil {
+		return c, err
+	}
+	c.OIDCAutoCreate = autoCreate
+	syncTeams, err := envBool("UMAGO_OIDC_SYNC_TEAMS", false)
+	if err != nil {
+		return c, err
+	}
+	c.OIDCSyncTeams = syncTeams
+	c.OIDCAdminGroups = splitCSV(os.Getenv("UMAGO_OIDC_ADMIN_GROUPS"))
+	c.OIDCMemberGroups = splitCSV(os.Getenv("UMAGO_OIDC_MEMBER_GROUPS"))
+	oidcSet := (c.OIDCIssuer != "") || (c.OIDCClientID != "") || (c.OIDCClientSecret != "")
+	if oidcSet && (c.OIDCIssuer == "" || c.OIDCClientID == "" || c.OIDCClientSecret == "") {
+		return c, fmt.Errorf("UMAGO_OIDC_ISSUER_URL, UMAGO_OIDC_CLIENT_ID and UMAGO_OIDC_CLIENT_SECRET must be set together")
+	}
+	if c.OIDCIssuer != "" {
+		u, perr := url.Parse(c.OIDCIssuer)
+		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Fragment != "" {
+			return c, fmt.Errorf("UMAGO_OIDC_ISSUER_URL must be an http(s) issuer URL, got %q", c.OIDCIssuer)
+		}
+	}
 	if c.MCPToken != "" && len(c.MCPToken) < 16 {
 		return c, fmt.Errorf("UMAGO_MCP_TOKEN must be at least 16 characters")
 	}
@@ -223,6 +352,34 @@ func Load() (Config, error) {
 		c.ReportTimezone = v
 	}
 	return c, nil
+}
+
+// weakPasswords are well-known defaults shipped in sample compose files
+// and documentation. Refusing them at boot turns an accidental copy-paste
+// deploy into a loud failure instead of a public admin account.
+var weakPasswords = map[string]bool{
+	"change-me-please": true, "change-me": true, "changeme": true,
+	"password": true, "password123": true, "password1": true,
+	"umago": true, "umago123": true, "admin": true, "admin123": true,
+	"secret": true, "letmein": true, "default": true,
+}
+
+func isWeakPassword(pw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(pw))
+	if weakPasswords[lower] {
+		return true
+	}
+	return strings.Contains(lower, "change-me") || strings.Contains(lower, "changeme")
+}
+
+func splitCSV(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func env(key, def string) string {

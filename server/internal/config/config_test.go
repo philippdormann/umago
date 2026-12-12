@@ -21,6 +21,9 @@ func clearUmagoEnv(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Setenv(k, v) })
 	}
+	// Existing tests exercise non-auth settings; opt into open mode
+	// explicitly (TestFailClosed overrides this).
+	t.Setenv("UMAGO_ALLOW_OPEN", "true")
 }
 
 func TestLoadSecureCookies(t *testing.T) {
@@ -34,6 +37,7 @@ func TestLoadSecureCookies(t *testing.T) {
 	} {
 		t.Setenv(k, "")
 	}
+	t.Setenv("UMAGO_ALLOW_OPEN", "true")
 
 	cfg, err := Load()
 	if err != nil {
@@ -170,6 +174,42 @@ func TestNotificationsPrivateTargets(t *testing.T) {
 	t.Setenv("UMAGO_NOTIFICATIONS_ALLOW_PRIVATE_TARGETS", "maybe")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load should reject a non-boolean private-target setting")
+	}
+}
+
+func TestFailClosed(t *testing.T) {
+	clearUmagoEnv(t)
+	t.Setenv("UMAGO_ALLOW_OPEN", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "UMAGO_ALLOW_OPEN") {
+		t.Fatalf("no-login Load err = %v, want UMAGO_ALLOW_OPEN guidance", err)
+	}
+	t.Setenv("UMAGO_ADMIN_USER", "admin")
+	t.Setenv("UMAGO_ADMIN_PASSWORD", "change-me-please")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "well-known default") {
+		t.Fatalf("weak password err = %v", err)
+	}
+	t.Setenv("UMAGO_ADMIN_PASSWORD", "a-real-unique-password")
+	if _, err := Load(); err != nil {
+		t.Fatalf("strong password: %v", err)
+	}
+	t.Setenv("UMAGO_METRICS_TOKEN", "short")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "UMAGO_METRICS_TOKEN") {
+		t.Fatalf("short metrics token err = %v", err)
+	}
+	t.Setenv("UMAGO_METRICS_TOKEN", "0123456789abcdef")
+	t.Setenv("UMAGO_OIDC_ISSUER_URL", "https://idp.example.com")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "UMAGO_OIDC") {
+		t.Fatalf("partial OIDC err = %v", err)
+	}
+	// Leader election defaults on with Postgres, off with SQLite.
+	t.Setenv("UMAGO_OIDC_ISSUER_URL", "")
+	t.Setenv("UMAGO_DATABASE_URL", "postgres://u:p@db:5432/umago")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.LeaderElection {
+		t.Fatal("leader election should default on for Postgres")
 	}
 }
 
