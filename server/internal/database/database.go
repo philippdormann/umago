@@ -8,7 +8,9 @@ package database
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
@@ -264,10 +266,81 @@ func OpenPostgres(url string) (*DB, error) {
 	return db, nil
 }
 
+// migrationHolder names the process holding the migration lock.
+var migrationHolder = func() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "umago-migrate"
+	}
+	return "umago-migrate-" + hex.EncodeToString(b[:])
+}()
+
+// acquireMigrationLock serialises migrations across replicas booting at
+// once: Postgres advisory lock on a dedicated connection, a lease row on
+// SQLite. The returned release func must be called.
+func acquireMigrationLock(ctx context.Context, db *DB) (func(), error) {
+	if db.Dialect == Postgres {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(728001)`); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return func() {
+			_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(728001)`)
+			conn.Close()
+		}, nil
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS migration_locks (id TEXT PRIMARY KEY, holder TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL)`); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(2 * time.Minute)
+	for time.Now().Before(deadline) {
+		now := time.Now().UTC()
+		expires := now.Add(30 * time.Second).Format("2006-01-02T15:04:05.000000000Z")
+		res, err := db.ExecContext(ctx, `INSERT INTO migration_locks (id, holder, expires_at, updated_at) VALUES ('migrate', ?, ?, ?)
+			ON CONFLICT(id) DO NOTHING`, migrationHolder, expires, now.Format("2006-01-02T15:04:05.000000000Z"))
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			return func() {
+				_, _ = db.ExecContext(context.Background(), `DELETE FROM migration_locks WHERE id = 'migrate' AND holder = ?`, migrationHolder)
+			}, nil
+		}
+		res, err = db.ExecContext(ctx, `UPDATE migration_locks SET holder = ?, expires_at = ?, updated_at = ?
+			WHERE id = 'migrate' AND (holder = ? OR expires_at < ?)`,
+			migrationHolder, expires, now.Format("2006-01-02T15:04:05.000000000Z"), migrationHolder,
+			now.Format("2006-01-02T15:04:05.000000000Z"))
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			return func() {
+				_, _ = db.ExecContext(context.Background(), `DELETE FROM migration_locks WHERE id = 'migrate' AND holder = ?`, migrationHolder)
+			}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return nil, fmt.Errorf("timed out waiting for the migration lock")
+}
+
 // Migrate applies every embedded migration for the DB's dialect not yet
 // recorded in schema_migrations. Migration names are bare filenames, so
-// existing SQLite databases keep working.
+// existing SQLite databases keep working. A cross-replica lock serialises
+// concurrent boots.
 func Migrate(ctx context.Context, db *DB) error {
+	release, err := acquireMigrationLock(ctx, db)
+	if err != nil {
+		return fmt.Errorf("acquire migration lock: %w", err)
+	}
+	defer release()
 	dir := "sqlite"
 	if db.Dialect == Postgres {
 		dir = "postgres"

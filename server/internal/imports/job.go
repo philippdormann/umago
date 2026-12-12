@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
@@ -115,10 +116,14 @@ func (s *jobStore) save(ctx context.Context, j Job) error {
 	return err
 }
 
-// failStale marks work left behind by a previous process as failed: the
-// spooled upload is gone, so those jobs can never finish.
+// failStale marks work left behind by a dead process as failed: the
+// spooled upload is gone, so those jobs can never finish. Jobs are saved
+// per commit batch, so a live job keeps updated_at fresh; the 30-minute
+// cutoff keeps a peer replica's running job safe in multi-instance runs
+// while still clearing jobs a crashed process abandoned.
 func (s *jobStore) failStale(ctx context.Context) error {
+	cutoff := ids.Format(time.Now().Add(-30 * time.Minute))
 	_, err := s.db.ExecContext(ctx, `UPDATE import_jobs SET status = ?, error = ?, updated_at = ?, finished_at = ?
-		WHERE status IN (?, ?)`, StatusFailed, "interrupted by a server restart", ids.Now(), ids.Now(), StatusQueued, StatusRunning)
+		WHERE status IN (?, ?) AND updated_at < ?`, StatusFailed, "interrupted by a server restart", ids.Now(), ids.Now(), StatusQueued, StatusRunning, cutoff)
 	return err
 }

@@ -344,6 +344,12 @@ func (w *Writer) write(batch []Event) error {
 // Dropped returns how many events were discarded because the buffer was full.
 func (w *Writer) Dropped() int64 { return w.dropped.Load() }
 
+// QueueLen is the number of events waiting in the ingest buffer.
+func (w *Writer) QueueLen() int { return len(w.ch) }
+
+// Running reports whether the flush loop is alive (readiness).
+func (w *Writer) Running() bool { return w.running.Load() }
+
 // Prune deletes raw events older than days, plus orphaned event data and
 // stale visit state.
 func Prune(ctx context.Context, db *database.DB, days int, now time.Time) (int64, error) {
