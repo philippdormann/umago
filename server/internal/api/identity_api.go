@@ -219,7 +219,7 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "bad_credential", "passkey login failed")
 		return
 	}
-	tok, ok := s.Admin.NewSessionForUserRequest(r.Context(), r, userID, "passkey")
+	tok, ok := s.Admin.NewSessionForUser(r.Context(), userID, "passkey", auth.MetaFromRequest(r, s.clientIP(r)))
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "bad_credential", "passkey login failed")
 		return
@@ -367,7 +367,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 			_ = s.Users.EnsureTeamMembership(ctx, g, u.ID, users.TeamMember)
 		}
 	}
-	tok, ok := s.Admin.NewSessionForUserRequest(ctx, r, u.ID, "oidc")
+	tok, ok := s.Admin.NewSessionForUser(ctx, u.ID, "oidc", auth.MetaFromRequest(r, s.clientIP(r)))
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "oidc_error", "SSO login failed")
 		return
@@ -391,7 +391,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "login_required", "sign in to Umago")
 		return
 	}
-	list, err := s.Admin.SessionsForUser(r.Context(), id.userID, s.currentTokenHash(r))
+	list, err := s.Admin.SessionsForUser(r.Context(), id.userID, s.currentTokenHash(r), auth.MetaFromRequest(r, s.clientIP(r)))
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -448,7 +448,7 @@ func (s *Server) myPermissions(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{
 		"username": id.username, "role": role, "global": id.global,
-		"is_admin": id.isAdmin, "permissions": perms,
+		"is_admin": id.isAdmin, "permissions": perms, "user_id": id.userID,
 	}
 	if id.userID != "" && s.Users != nil {
 		rows, err := s.DB.QueryContext(r.Context(), `SELECT site_id, role FROM site_grants WHERE user_id = ?`, id.userID)

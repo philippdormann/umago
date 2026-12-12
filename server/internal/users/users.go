@@ -198,10 +198,40 @@ func (s *Store) List(ctx context.Context) ([]User, error) {
 	return out, rows.Err()
 }
 
+// enabledAdminCount counts admins who can actually sign in (a disabled
+// admin does not keep the instance administrable).
+func (s *Store) enabledAdminCount(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = ? AND disabled = 0`, RoleAdmin).Scan(&n)
+	return n, err
+}
+
+// isLastEnabledAdmin reports whether u is the only enabled admin; such an
+// account cannot be demoted, disabled or deleted or nobody can administer
+// the instance afterwards.
+func (s *Store) isLastEnabledAdmin(ctx context.Context, u User) (bool, error) {
+	if u.Role != RoleAdmin || u.Disabled {
+		return false, nil
+	}
+	n, err := s.enabledAdminCount(ctx)
+	return err == nil && n <= 1, err
+}
+
 // SetRole changes a user's global role.
 func (s *Store) SetRole(ctx context.Context, id, role string) error {
 	if !validRole(role) {
 		return fmt.Errorf("%w: unknown role", ErrInvalid)
+	}
+	u, err := s.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if role != RoleAdmin {
+		if last, err := s.isLastEnabledAdmin(ctx, u); err != nil {
+			return err
+		} else if last {
+			return fmt.Errorf("%w: cannot demote the last admin; promote another user first", ErrInvalid)
+		}
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, role, id)
 	if err != nil {
@@ -232,19 +262,17 @@ func (s *Store) SetPassword(ctx context.Context, id, password string) error {
 	return nil
 }
 
-// Delete removes a user, their memberships and backup codes. The last admin
-// cannot be deleted.
+// Delete removes a user, their memberships and backup codes. The last
+// enabled admin cannot be deleted.
 func (s *Store) Delete(ctx context.Context, id string) error {
-	var role string
-	if err := s.db.QueryRowContext(ctx, `SELECT role FROM users WHERE id = ?`, id).Scan(&role); err != nil {
-		return ErrNotFound
+	u, err := s.Get(ctx, id)
+	if err != nil {
+		return err
 	}
-	if role == RoleAdmin {
-		var n int
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin'`).Scan(&n)
-		if n <= 1 {
-			return fmt.Errorf("%w: cannot delete the last admin", ErrInvalid)
-		}
+	if last, err := s.isLastEnabledAdmin(ctx, u); err != nil {
+		return err
+	} else if last {
+		return fmt.Errorf("%w: cannot delete the last admin; promote another user first", ErrInvalid)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -377,13 +405,21 @@ func (s *Store) Members(ctx context.Context, teamID string) ([]Member, error) {
 	return out, rows.Err()
 }
 
-// AddMember adds a user to a team.
+// AddMember adds a user to a team, or changes their team role when they
+// are already a member. The last owner cannot be demoted.
 func (s *Store) AddMember(ctx context.Context, teamID, userID, role string) error {
 	if !validTeamRole(role) {
 		role = TeamMember
 	}
 	if _, err := s.Get(ctx, userID); err != nil {
 		return err
+	}
+	if existing, err := s.TeamRole(ctx, teamID, userID); err == nil && existing == TeamOwner && role != TeamOwner {
+		var n int
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM team_members WHERE team_id = ? AND role = 'owner'`, teamID).Scan(&n)
+		if n <= 1 {
+			return fmt.Errorf("%w: cannot demote the last owner of this team; promote another member first", ErrInvalid)
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role) VALUES (?,?,?)
 		ON CONFLICT(team_id, user_id) DO UPDATE SET role = excluded.role`, teamID, userID, role); err != nil {

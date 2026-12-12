@@ -115,6 +115,92 @@ func TestUsersRolesTeams(t *testing.T) {
 	}
 }
 
+func TestUserSelfAndLastAdminGuards(t *testing.T) {
+	s := newPlatformServer(t)
+	h := s.Handler()
+	admin := func(method, path string, body any) *httptestRecorder {
+		return doAs(t, h, method, path, body, "root", "root-password")
+	}
+	create := func(username, role string) string {
+		rr := admin("POST", "/api/v1/users", map[string]any{"username": username, "password": username + "-password", "role": role})
+		if rr.Code != 201 {
+			t.Fatalf("create %s: %d %s", username, rr.Code, rr.Body)
+		}
+		var u struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &u)
+		return u.ID
+	}
+	admin2ID := create("admin2", "admin")
+	create("mem", "member")
+	var rootID string
+	for _, u := range parseUsers(admin("GET", "/api/v1/users", nil)) {
+		if u["username"] == "root" {
+			rootID = u["id"]
+		}
+	}
+	if rootID == "" {
+		t.Fatal("root id")
+	}
+	// Nobody changes their own role or disables their own account.
+	if rr := admin("PATCH", "/api/v1/users/"+rootID, map[string]any{"role": "member"}); rr.Code != 422 {
+		t.Fatalf("self demote: %d %s", rr.Code, rr.Body)
+	}
+	if rr := admin("PATCH", "/api/v1/users/"+rootID, map[string]any{"disabled": true}); rr.Code != 422 {
+		t.Fatalf("self disable: %d %s", rr.Code, rr.Body)
+	}
+	// Demoting another admin is fine while a second admin remains.
+	if rr := admin("PATCH", "/api/v1/users/"+admin2ID, map[string]any{"role": "member"}); rr.Code != 200 {
+		t.Fatalf("demote second admin: %d %s", rr.Code, rr.Body)
+	}
+	// Root is now the last enabled admin: an admin-scoped API key (a
+	// different admin identity) cannot demote, disable or delete them.
+	rr := admin("POST", "/api/v1/keys", map[string]any{"name": "ops", "scopes": "read,write,admin"})
+	if rr.Code != 201 {
+		t.Fatalf("admin key: %d %s", rr.Code, rr.Body)
+	}
+	var key struct {
+		Secret string `json:"secret"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &key)
+	keyAuth := map[string]string{"Authorization": "Bearer " + key.Secret}
+	if rr := do(t, h, "PATCH", "/api/v1/users/"+rootID, map[string]any{"role": "viewer"}, keyAuth); rr.Code != 422 {
+		t.Fatalf("demote last admin: %d %s", rr.Code, rr.Body)
+	}
+	if rr := do(t, h, "PATCH", "/api/v1/users/"+rootID, map[string]any{"disabled": true}, keyAuth); rr.Code != 422 {
+		t.Fatalf("disable last admin: %d %s", rr.Code, rr.Body)
+	}
+	if rr := do(t, h, "DELETE", "/api/v1/users/"+rootID, nil, keyAuth); rr.Code != 422 {
+		t.Fatalf("delete last admin: %d %s", rr.Code, rr.Body)
+	}
+	// The last team owner cannot be demoted by changing their team role;
+	// promoting another owner first lifts the guard.
+	rr = admin("POST", "/api/v1/teams", map[string]any{"name": "Acme"})
+	if rr.Code != 201 {
+		t.Fatalf("team: %d %s", rr.Code, rr.Body)
+	}
+	var team struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &team)
+	if rr := admin("POST", "/api/v1/teams/"+team.ID+"/members", map[string]any{"user_id": rootID, "role": "member"}); rr.Code != 422 {
+		t.Fatalf("demote last owner: %d %s", rr.Code, rr.Body)
+	}
+	var memID string
+	for _, u := range parseUsers(admin("GET", "/api/v1/users", nil)) {
+		if u["username"] == "mem" {
+			memID = u["id"]
+		}
+	}
+	if rr := admin("POST", "/api/v1/teams/"+team.ID+"/members", map[string]any{"user_id": memID, "role": "owner"}); rr.Code != 200 {
+		t.Fatalf("promote owner: %d %s", rr.Code, rr.Body)
+	}
+	if rr := admin("POST", "/api/v1/teams/"+team.ID+"/members", map[string]any{"user_id": rootID, "role": "member"}); rr.Code != 200 {
+		t.Fatalf("demote owner with successor: %d %s", rr.Code, rr.Body)
+	}
+}
+
 func parseUsers(rr *httptestRecorder) []map[string]string {
 	var out struct {
 		Users []map[string]string `json:"users"`

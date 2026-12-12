@@ -51,7 +51,8 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	me, ok := s.requireAdmin(w, r)
+	if !ok {
 		return
 	}
 	var in struct {
@@ -64,6 +65,24 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := r.PathValue("uid")
+	target, err := s.Users.Get(r.Context(), uid)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	// Nobody changes their own role or disables their own account: both
+	// can lock the caller out (the last-admin guards in the store are the
+	// backstop for other admins and API-key callers).
+	if me.userID != "" && me.userID == uid {
+		if in.Role != nil && *in.Role != target.Role {
+			writeError(w, http.StatusUnprocessableEntity, "invalid", "you cannot change your own role; ask another admin")
+			return
+		}
+		if in.Disabled != nil && *in.Disabled {
+			writeError(w, http.StatusUnprocessableEntity, "invalid", "you cannot disable your own account")
+			return
+		}
+	}
 	if in.Role != nil {
 		if err := s.Users.SetRole(r.Context(), uid, *in.Role); err != nil {
 			s.fail(w, err)

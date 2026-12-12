@@ -320,6 +320,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/sites/{id}/vitals", s.adminAuth(s.vitals))
 	mux.Handle("GET /api/v1/sites/{id}/sessions", s.adminAuth(s.sessions))
 	mux.Handle("POST /api/v1/sites/{id}/reset", s.adminAuth(s.resetSite))
+	mux.Handle("GET /api/v1/sites/{id}/export", s.adminAuth(s.exportSite))
 	mux.Handle("GET /api/v1/sites/{id}/funnels", s.adminAuth(s.listFunnels))
 	mux.Handle("POST /api/v1/sites/{id}/funnels", s.adminAuth(s.createFunnel))
 	mux.Handle("PUT /api/v1/sites/{id}/funnels/{fid}", s.adminAuth(s.updateFunnel))
@@ -780,7 +781,7 @@ func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.Admin.RequestIdentity(r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"auth_required": s.Admin.Enabled(), "authenticated": ok,
-		"username": sess.Username, "role": sess.Role,
+		"username": sess.Username, "role": sess.Role, "user_id": sess.UserID,
 	})
 }
 
@@ -796,7 +797,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	tok, need2FA, ok := s.Admin.StartLogin(r.Context(), in.Username, in.Password)
+	tok, need2FA, ok := s.Admin.StartLogin(r.Context(), in.Username, in.Password, auth.MetaFromRequest(r, s.clientIP(r)))
 	if !ok {
 		s.Log.Warn("auth.login_failed", "remote", redactIP(r.RemoteAddr))
 		writeError(w, http.StatusUnauthorized, "bad_credentials", "wrong username or password")
@@ -819,7 +820,7 @@ func (s *Server) verify2FA(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	tok, ok := s.Admin.FinishLogin(r.Context(), in.Token, in.Code)
+	tok, ok := s.Admin.FinishLogin(r.Context(), in.Token, in.Code, auth.MetaFromRequest(r, s.clientIP(r)))
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "bad_code", "wrong code")
 		return
@@ -1211,38 +1212,100 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type exportDayRow struct {
+	SiteID    string `json:"site_id"`
+	Day       string `json:"day"`
+	Dim       string `json:"dim"`
+	Key       string `json:"key"`
+	Pageviews int    `json:"pageviews"`
+	Visitors  int    `json:"visitors"`
+}
+
+// dailyExportRows returns daily rollups ordered by site, day, dim and key.
+// An empty siteID means every site (the global export).
+func dailyExportRows(ctx context.Context, db *database.DB, siteID string) ([]exportDayRow, error) {
+	q := `SELECT site_id, day, dim, key, pageviews, visitors FROM daily_stats`
+	var args []any
+	if siteID != "" {
+		q += ` WHERE site_id = ?`
+		args = append(args, siteID)
+	}
+	q += ` ORDER BY site_id, day, dim, key`
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	daily := []exportDayRow{}
+	for rows.Next() {
+		var d exportDayRow
+		if err := rows.Scan(&d.SiteID, &d.Day, &d.Dim, &d.Key, &d.Pageviews, &d.Visitors); err != nil {
+			return nil, err
+		}
+		daily = append(daily, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return daily, nil
+}
+
+// exportFileName builds the download name for an export. slug is the site
+// domain for a per-site export, empty for the global one.
+func exportFileName(slug string, now time.Time) string {
+	var b strings.Builder
+	for _, c := range slug {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '-':
+			b.WriteRune(c)
+		default:
+			b.WriteRune('-')
+		}
+	}
+	name := "umago-export"
+	if s := b.String(); s != "" {
+		name += "-" + s
+	}
+	return name + "-" + now.Format("20060102") + ".json"
+}
+
 func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 	list, err := s.Sites.List(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT site_id, day, dim, key, pageviews, visitors FROM daily_stats ORDER BY site_id, day, dim, key`)
+	daily, err := dailyExportRows(r.Context(), s.DB, "")
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	defer rows.Close()
-	type dayRow struct {
-		SiteID    string `json:"site_id"`
-		Day       string `json:"day"`
-		Dim       string `json:"dim"`
-		Key       string `json:"key"`
-		Pageviews int    `json:"pageviews"`
-		Visitors  int    `json:"visitors"`
+	now := s.Now().UTC()
+	w.Header().Set("Content-Disposition", `attachment; filename="`+exportFileName("", now)+`"`)
+	writeJSON(w, http.StatusOK, map[string]any{"version": Version, "exported_at": now.Format(time.RFC3339), "sites": list, "daily_stats": daily})
+}
+
+// exportSite downloads one site and its daily rollups. adminAuth has already
+// enforced per-site access for {id}; a public share link must never be able
+// to pull the bulk file, so it is refused here.
+func (s *Server) exportSite(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.identify(r); ok && id.share {
+		writeError(w, http.StatusForbidden, "forbidden", "share links cannot export data")
+		return
 	}
-	daily := []dayRow{}
-	for rows.Next() {
-		var d dayRow
-		if err := rows.Scan(&d.SiteID, &d.Day, &d.Dim, &d.Key, &d.Pageviews, &d.Visitors); err != nil {
-			s.fail(w, err)
-			return
-		}
-		daily = append(daily, d)
+	st, err := s.Sites.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	daily, err := dailyExportRows(r.Context(), s.DB, st.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
 	now := s.Now().UTC()
-	w.Header().Set("Content-Disposition", `attachment; filename="umago-export-`+now.Format("20060102")+`.json"`)
-	writeJSON(w, http.StatusOK, map[string]any{"version": Version, "exported_at": now.Format(time.RFC3339), "sites": list, "daily_stats": daily})
+	w.Header().Set("Content-Disposition", `attachment; filename="`+exportFileName(st.Domain, now)+`"`)
+	writeJSON(w, http.StatusOK, map[string]any{"version": Version, "exported_at": now.Format(time.RFC3339), "site": st, "daily_stats": daily})
 }
 
 // rollupNow flushes the queue and rebuilds today's and yesterday's rollups

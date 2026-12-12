@@ -125,6 +125,17 @@ func usernameFrom(email, name string) string {
 // SetDisabled enables or disables an account. Disabled users cannot log
 // in by any method and their sessions stop resolving.
 func (s *Store) SetDisabled(ctx context.Context, id string, disabled bool) error {
+	if disabled {
+		u, err := s.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if last, err := s.isLastEnabledAdmin(ctx, u); err != nil {
+			return err
+		} else if last {
+			return fmt.Errorf("%w: cannot disable the last admin; promote another user first", ErrInvalid)
+		}
+	}
 	v := 0
 	if disabled {
 		v = 1
