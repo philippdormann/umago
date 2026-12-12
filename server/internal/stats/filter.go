@@ -298,6 +298,13 @@ func (s *Store) segmentedSummary(ctx context.Context, siteID, rng string, from, 
 		from = floor
 		out.From = from.Format(time.RFC3339)
 	}
+	// A filtered summary costs ~30 matching-CTE scans; cache it like the
+	// unfiltered one (same read-only sharing contract).
+	condJSON, _ := json.Marshal(c)
+	key := summaryKey{siteID: siteID, rng: rng, from: from.Format(time.RFC3339), to: to.Format(time.RFC3339), bucket: bucket, top: top, conditions: string(condJSON), retention: retentionDays}
+	if hit, ok := s.cached(key); ok {
+		return hit, nil
+	}
 	var err error
 	if out.Series, err = s.segmentedSeries(ctx, siteID, from, to, bucket, c); err != nil {
 		return out, err
@@ -319,6 +326,7 @@ func (s *Store) segmentedSummary(ctx context.Context, siteID, rng string, from, 
 	}
 	out.Markers = []Marker{}
 	out.attachChanges("raw", bucket, !out.PreviousUnavailable)
+	s.remember(key, out)
 	return out, nil
 }
 

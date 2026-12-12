@@ -66,8 +66,8 @@ func (s *Server) listGoals(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) evaluateGoals(r *http.Request, siteID string, from, to time.Time) ([]goals.Result, error) {
 	var total int
-	if sum, err := s.Stats.SummaryCustom(r.Context(), siteID, from, to, "day", 1); err == nil {
-		total = sum.Totals.Visitors
+	if v, err := s.Stats.TotalVisitors(r.Context(), siteID, from, to); err == nil {
+		total = v
 	}
 	return s.Goals.Evaluate(r.Context(), siteID, from, to, total)
 }
@@ -146,8 +146,8 @@ func (s *Server) goalStats(w http.ResponseWriter, r *http.Request) {
 		from, to, _ = stats.Window(rng, s.Now())
 	}
 	var total int
-	if sum, err := s.Stats.SummaryCustom(r.Context(), siteID, from, to, "day", 1); err == nil {
-		total = sum.Totals.Visitors
+	if v, err := s.Stats.TotalVisitors(r.Context(), siteID, from, to); err == nil {
+		total = v
 	}
 	all, err := s.Goals.Evaluate(r.Context(), siteID, from, to, total)
 	if err != nil {

@@ -1009,8 +1009,8 @@ func (t *tools) goals(ctx context.Context, _ *sdk.CallToolRequest, in GoalsIn) (
 	}
 	from, to, _ := stats.Window(rng, t.st.Now())
 	var total int
-	if sum, serr := t.st.Stats.SummaryCustom(ctx, s.ID, from, to, "day", 1); serr == nil {
-		total = sum.Totals.Visitors
+	if v, serr := t.st.Stats.TotalVisitors(ctx, s.ID, from, to); serr == nil {
+		total = v
 	}
 	res, err := t.st.Goals.Evaluate(ctx, s.ID, from, to, total)
 	if err != nil {

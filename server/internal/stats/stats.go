@@ -180,6 +180,11 @@ type summaryKey struct {
 	to     string
 	bucket string
 	top    int
+	// Segmented (filtered) summaries key on their normalized conditions
+	// and the retention window that clipped them; zero/empty for the
+	// plain rollup path.
+	conditions string
+	retention  int
 }
 
 type summaryEntry struct {
@@ -316,6 +321,18 @@ func (s *Store) summary(ctx context.Context, siteID, rng string, from, to time.T
 	out.Fidelity.FoldedOtherPct = s.foldedOtherPct(ctx, siteID, from, to)
 	s.remember(key, out)
 	return out, nil
+}
+
+// TotalVisitors sums daily-total visitors over [from, to): the same
+// number a day-bucketed Summary reports as Totals.Visitors, without
+// building the whole summary (series, previous window, 27 breakdowns)
+// just for a denominator such as goal conversion rates.
+func (s *Store) TotalVisitors(ctx context.Context, siteID string, from, to time.Time) (int, error) {
+	var total int
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(visitors),0) FROM daily_stats
+		WHERE site_id = ? AND dim = 'total' AND day >= ? AND day < ?`,
+		siteID, from.Format("2006-01-02"), to.Format("2006-01-02")).Scan(&total)
+	return total, err
 }
 
 // visitTotals fills Visits, Bounces and Duration from visit_stats days
