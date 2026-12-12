@@ -1,9 +1,13 @@
 name: CI
 
-# Tags are plain x.y.z with no v prefix, e.g. 1.2.3.
+# Checks run on every push to main and every pull request; the image
+# build/scan/publish jobs stay tag-only. Tags are plain x.y.z with no
+# v prefix, e.g. 1.2.3.
 on:
   push:
+    branches: [main]
     tags: ["[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
 
 permissions:
   contents: read
@@ -31,7 +35,7 @@ jobs:
       - name: Govulncheck
         working-directory: server
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./...
 
   web:
@@ -79,6 +83,7 @@ jobs:
 
   image:
     name: Build image
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [go, web, trivy-fs]
     runs-on: ubuntu-24.04
     steps:
@@ -106,6 +111,7 @@ jobs:
     # Scans the ephemeral image. Release tags are only created by the
     # publish job once this passes, so a failure never pollutes them.
     name: Trivy image scan
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [image]
     runs-on: ubuntu-24.04
     permissions:
@@ -128,6 +134,7 @@ jobs:
     # Promotes the already-scanned digest to release tags without rebuilding:
     # the scanned artifact and the released artifact are identical.
     name: Publish release tags
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [trivy-image]
     runs-on: ubuntu-24.04
     steps:
