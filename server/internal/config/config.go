@@ -175,6 +175,14 @@ func Load() (Config, error) {
 		SMTPTLS:            "starttls",
 		ReportTimezone:     "UTC",
 	}
+	switch strings.ToLower(c.LogLevel) {
+	case "warning":
+		c.LogLevel = "warn"
+	case "debug", "info", "warn", "error":
+		c.LogLevel = strings.ToLower(c.LogLevel)
+	default:
+		return c, fmt.Errorf("UMAGO_LOG_LEVEL must be debug, info, warn or error, got %q", c.LogLevel)
+	}
 	if v := os.Getenv("UMAGO_PORT"); v != "" {
 		p, err := strconv.Atoi(v)
 		if err != nil || p <= 0 || p > 65535 {
@@ -262,6 +270,10 @@ func Load() (Config, error) {
 	if v := strings.TrimSpace(os.Getenv("UMAGO_WEBAUTHN_ORIGINS")); v != "" {
 		for _, o := range strings.Split(v, ",") {
 			if o = strings.TrimSpace(o); o != "" {
+				u, perr := url.Parse(o)
+				if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+					return c, fmt.Errorf("UMAGO_WEBAUTHN_ORIGINS entries must be http(s) origins, got %q", o)
+				}
 				c.WebAuthnOrigins = append(c.WebAuthnOrigins, o)
 			}
 		}
@@ -297,6 +309,15 @@ func Load() (Config, error) {
 		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Fragment != "" {
 			return c, fmt.Errorf("UMAGO_OIDC_ISSUER_URL must be an http(s) issuer URL, got %q", c.OIDCIssuer)
 		}
+	}
+	if c.OIDCRedirectURL != "" {
+		u, perr := url.Parse(c.OIDCRedirectURL)
+		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Fragment != "" {
+			return c, fmt.Errorf("UMAGO_OIDC_REDIRECT_URL must be an http(s) URL without a fragment, got %q", c.OIDCRedirectURL)
+		}
+	}
+	if (c.SMTPHost == "") != (c.SMTPFrom == "") {
+		return c, fmt.Errorf("UMAGO_SMTP_HOST and UMAGO_SMTP_FROM must be set together (mail is only sent when both are configured)")
 	}
 	if c.MCPToken != "" && len(c.MCPToken) < 16 {
 		return c, fmt.Errorf("UMAGO_MCP_TOKEN must be at least 16 characters")
