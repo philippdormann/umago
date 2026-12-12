@@ -2,9 +2,14 @@ package passkeys
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -204,8 +209,9 @@ func TestBeginRegistrationAndFinishBogus(t *testing.T) {
 				ID string `json:"id"`
 			} `json:"excludeCredentials"`
 			AuthenticatorSelection struct {
-				ResidentKey      string `json:"residentKey"`
-				UserVerification string `json:"userVerification"`
+				ResidentKey        string `json:"residentKey"`
+				RequireResidentKey *bool  `json:"requireResidentKey"`
+				UserVerification   string `json:"userVerification"`
 			} `json:"authenticatorSelection"`
 			Attestation string `json:"attestation"`
 		} `json:"publicKey"`
@@ -217,8 +223,14 @@ func TestBeginRegistrationAndFinishBogus(t *testing.T) {
 	if pk.Challenge == "" || pk.RP.ID != "example.com" {
 		t.Errorf("options = %+v", pk)
 	}
-	if pk.AuthenticatorSelection.ResidentKey != "preferred" ||
-		pk.AuthenticatorSelection.UserVerification != "required" ||
+	// Discoverable credential required (with the legacy requireResidentKey
+	// flag older clients such as Bitwarden key off), UV only preferred at
+	// registration — requiring it aborts creation in authenticators that
+	// cannot verify at create time (e.g. Bitwarden without PIN/biometric).
+	if pk.AuthenticatorSelection.ResidentKey != "required" ||
+		pk.AuthenticatorSelection.RequireResidentKey == nil ||
+		!*pk.AuthenticatorSelection.RequireResidentKey ||
+		pk.AuthenticatorSelection.UserVerification != "preferred" ||
 		pk.Attestation != "none" {
 		t.Errorf("authenticator selection/attestation = %+v attestation=%q", pk.AuthenticatorSelection, pk.Attestation)
 	}
@@ -405,5 +417,199 @@ func TestPruneExpiredOnBegin(t *testing.T) {
 	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM webauthn_challenges WHERE id = 'wbc_fresh'`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("fresh challenge pruned: count=%d err=%v", n, err)
+	}
+}
+
+// --- Bitwarden-style authenticator simulation ------------------------------
+//
+// A Bitwarden browser-extension credential has: ES256 key, attestation
+// fmt "none" with empty attStmt, flags UP|AT|BE|BS (plus UV only when the
+// vault verified the user), signature counter 0, the Bitwarden AAGUID
+// (d548826e-79b4-db40-a3d8-11116f7e8349), a 16-byte UUID credential id and
+// transports internal+hybrid, serialized in Bitwarden's toJSON shape
+// (authenticatorAttachment "platform", extra response fields). All CBOR
+// below is hand-encoded the way Bitwarden encodes it.
+
+var bitwardenAAGUID = []byte{0xd5, 0x48, 0x82, 0x6e, 0x79, 0xb4, 0xdb, 0x40,
+	0xa3, 0xd8, 0x11, 0x11, 0x6f, 0x7e, 0x83, 0x49}
+
+const (
+	flagUP byte = 0x01
+	flagUV byte = 0x04
+	flagBE byte = 0x08
+	flagBS byte = 0x10
+	flagAT byte = 0x40
+)
+
+func coseES256(pub *ecdsa.PublicKey) []byte {
+	pad32 := func(n []byte) []byte {
+		out := make([]byte, 32)
+		copy(out[32-len(n):], n)
+		return out
+	}
+	// {1: 2, 3: -7, -1: 1, -2: x, -3: y} in canonical CBOR key order.
+	out := []byte{0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20}
+	out = append(out, pad32(pub.X.Bytes())...)
+	out = append(out, 0x22, 0x58, 0x20)
+	out = append(out, pad32(pub.Y.Bytes())...)
+	return out
+}
+
+func attestationObject(authData []byte) []byte {
+	// {"fmt":"none","attStmt":{},"authData":<bytes>} — authData fits one
+	// length byte here (148 bytes for the ES256 shape built below).
+	out := []byte{0xa3, 0x63, 'f', 'm', 't', 0x64, 'n', 'o', 'n', 'e',
+		0x67, 'a', 't', 't', 'S', 't', 'm', 't', 0xa0,
+		0x68, 'a', 'u', 't', 'h', 'D', 'a', 't', 'a', 0x58, byte(len(authData))}
+	return append(out, authData...)
+}
+
+func beginChallenge(t *testing.T, options []byte) string {
+	t.Helper()
+	var opts struct {
+		PublicKey struct {
+			Challenge string `json:"challenge"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal(options, &opts); err != nil {
+		t.Fatalf("options not JSON: %v", err)
+	}
+	if opts.PublicKey.Challenge == "" {
+		t.Fatalf("empty challenge in options: %s", options)
+	}
+	return opts.PublicKey.Challenge
+}
+
+func bitwardenAttestation(t *testing.T, challenge string, uv bool, credID []byte) ([]byte, *ecdsa.PrivateKey) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := flagUP | flagAT | flagBE | flagBS
+	if uv {
+		flags |= flagUV
+	}
+	rpHash := sha256.Sum256([]byte("example.com"))
+	authData := append([]byte(nil), rpHash[:]...)
+	authData = append(authData, flags, 0, 0, 0, 0) // counter (Bitwarden stays at 0)
+	authData = append(authData, bitwardenAAGUID...)
+	authData = append(authData, byte(len(credID)>>8), byte(len(credID)))
+	authData = append(authData, credID...)
+	authData = append(authData, coseES256(&priv.PublicKey)...)
+
+	clientData := fmt.Sprintf(`{"type":"webauthn.create","challenge":%q,"origin":"https://example.com","crossOrigin":false}`, challenge)
+	raw, err := json.Marshal(map[string]any{
+		"id":                      b64enc(credID),
+		"rawId":                   b64enc(credID),
+		"type":                    "public-key",
+		"authenticatorAttachment": "platform",
+		"clientExtensionResults":  map[string]any{},
+		"response": map[string]any{
+			"clientDataJSON":     b64enc([]byte(clientData)),
+			"attestationObject":  b64enc(attestationObject(authData)),
+			"authenticatorData":  b64enc(authData),
+			"transports":         []string{"internal", "hybrid"},
+			"publicKeyAlgorithm": -7,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, priv
+}
+
+func bitwardenAssertion(t *testing.T, challenge string, uv bool, credID []byte, priv *ecdsa.PrivateKey, userID string) []byte {
+	t.Helper()
+	flags := flagUP | flagBE | flagBS
+	if uv {
+		flags |= flagUV
+	}
+	rpHash := sha256.Sum256([]byte("example.com"))
+	authData := append([]byte(nil), rpHash[:]...)
+	authData = append(authData, flags, 0, 0, 0, 0)
+
+	clientData := fmt.Sprintf(`{"type":"webauthn.get","challenge":%q,"origin":"https://example.com","crossOrigin":false}`, challenge)
+	clientHash := sha256.Sum256([]byte(clientData))
+	signed := sha256.Sum256(append(append([]byte(nil), authData...), clientHash[:]...))
+	sig, err := ecdsa.SignASN1(rand.Reader, priv, signed[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"id":                      b64enc(credID),
+		"rawId":                   b64enc(credID),
+		"type":                    "public-key",
+		"authenticatorAttachment": "platform",
+		"clientExtensionResults":  map[string]any{},
+		"response": map[string]any{
+			"clientDataJSON":    b64enc([]byte(clientData)),
+			"authenticatorData": b64enc(authData),
+			"signature":         b64enc(sig),
+			"userHandle":        b64enc([]byte(userID)),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestBitwardenStyleRoundTrip(t *testing.T) {
+	s, _ := setup(t)
+	ctx := context.Background()
+	credID1 := []byte{0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+		0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f}
+	credID2 := []byte{0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+		0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f}
+
+	// Registration with UV (Bitwarden verified the user).
+	sid, opts, err := s.BeginRegistration(ctx, "usr_1", "alice@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	att, priv1 := bitwardenAttestation(t, beginChallenge(t, opts), true, credID1)
+	cred, err := s.FinishRegistration(ctx, sid, "usr_1", "Bitwarden", att)
+	if err != nil {
+		t.Fatalf("FinishRegistration(Bitwarden, UV): %v", err)
+	}
+	if cred.CredentialID != b64enc(credID1) || len(cred.Transports) != 2 {
+		t.Errorf("stored credential = %+v", cred)
+	}
+
+	// Registration without UV must also succeed: UV is only preferred at
+	// creation (Bitwarden without PIN/biometric verification cannot set
+	// the flag yet, and requiring it aborted the whole registration).
+	sid, opts, err = s.BeginRegistration(ctx, "usr_2", "bob@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	att, _ = bitwardenAttestation(t, beginChallenge(t, opts), false, credID2)
+	if _, err := s.FinishRegistration(ctx, sid, "usr_2", "Bitwarden", att); err != nil {
+		t.Fatalf("FinishRegistration(Bitwarden, no UV): %v", err)
+	}
+
+	// Login with UV succeeds and identifies the user.
+	loginSID, opts, err := s.BeginLogin(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertion := bitwardenAssertion(t, beginChallenge(t, opts), true, credID1, priv1, "usr_1")
+	userID, gotCredID, err := s.FinishLogin(ctx, loginSID, assertion)
+	if err != nil {
+		t.Fatalf("FinishLogin(Bitwarden, UV): %v", err)
+	}
+	if userID != "usr_1" || gotCredID != b64enc(credID1) {
+		t.Errorf("FinishLogin = user %q cred %q", userID, gotCredID)
+	}
+
+	// Login without UV is still rejected: UV is enforced at sign-in.
+	loginSID, opts, err = s.BeginLogin(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertion = bitwardenAssertion(t, beginChallenge(t, opts), false, credID1, priv1, "usr_1")
+	if _, _, err := s.FinishLogin(ctx, loginSID, assertion); !errors.Is(err, ErrInvalid) {
+		t.Errorf("FinishLogin(no UV): err = %v, want ErrInvalid", err)
 	}
 }

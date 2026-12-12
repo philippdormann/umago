@@ -67,8 +67,15 @@ type Store struct {
 	wa *webauthn.WebAuthn
 }
 
-// New builds a Store with resident keys preferred, user verification
-// required and no attestation requested.
+// New builds a Store requesting discoverable credentials (residentKey
+// "required" plus the legacy requireResidentKey flag, which older clients
+// — notably older Bitwarden — need, as "preferred" alone yields a
+// non-discoverable credential there). User verification is only preferred
+// at registration: authenticators such as Bitwarden abort creation when UV
+// is required but the vault cannot verify (no biometric/PIN set up), and
+// the passkey is created while the user is already signed in. Login still
+// requires UV (see BeginLogin), so a passkey sign-in remains a full
+// password + TOTP replacement. No attestation is requested.
 func New(db *database.DB, rpID, rpName string, origins []string) (*Store, error) {
 	if db == nil {
 		return nil, fmt.Errorf("%w: nil database", ErrInvalid)
@@ -95,8 +102,9 @@ func New(db *database.DB, rpID, rpName string, origins []string) (*Store, error)
 		RPOrigins:             clean,
 		AttestationPreference: protocol.PreferNoAttestation,
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			ResidentKey:      protocol.ResidentKeyRequirementPreferred,
-			UserVerification: protocol.VerificationRequired,
+			ResidentKey:        protocol.ResidentKeyRequirementRequired,
+			RequireResidentKey: protocol.ResidentKeyRequired(),
+			UserVerification:   protocol.VerificationPreferred,
 		},
 	})
 	if err != nil {
@@ -490,12 +498,14 @@ func (s *Store) FinishRegistration(ctx context.Context, sessionID, userID, name 
 	user := s.waUserFor(userID, userID, rows)
 	// Reconstructed from the stored challenge; the Begin step requested no
 	// extensions and used the default credential parameters, so the zero
-	// SessionData extensions and defaults match what was issued.
+	// SessionData extensions and defaults match what was issued. User
+	// verification is preferred (not required) at registration, matching
+	// the AuthenticatorSelection in New; it is enforced at login instead.
 	session := webauthn.SessionData{
 		Challenge:        ch.challenge,
 		RelyingPartyID:   s.wa.Config.RPID,
 		UserID:           []byte(userID),
-		UserVerification: protocol.VerificationRequired,
+		UserVerification: protocol.VerificationPreferred,
 		CredParams:       webauthn.CredentialParametersDefault(),
 	}
 	cred, err := s.wa.CreateCredential(user, session, parsed)
@@ -556,7 +566,14 @@ func (s *Store) BeginLogin(ctx context.Context, allowCredentialIDs [][]byte) (st
 		credIDParts = append(credIDParts, b64enc(raw))
 	}
 
-	var opts []webauthn.LoginOption
+	// Login requires user verification even though registration only
+	// prefers it: a passkey sign-in replaces the password (and the TOTP
+	// step), so the authenticator must verify the user at assertion time.
+	// Requesting it explicitly also makes authenticators such as Bitwarden
+	// show their verification prompt (PIN/biometric) when signing in.
+	opts := []webauthn.LoginOption{
+		webauthn.WithUserVerification(protocol.VerificationRequired),
+	}
 	if len(descriptors) > 0 {
 		opts = append(opts, webauthn.WithAllowedCredentials(descriptors))
 	}
