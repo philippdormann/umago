@@ -1426,6 +1426,12 @@ func exportFileName(slug string, now time.Time) string {
 }
 
 func (s *Server) export(w http.ResponseWriter, r *http.Request) {
+	// The global export spans every site, so team/site scoping cannot
+	// apply: it is a global-admin operation like the settings surface
+	// (a team-scoped viewer or MCP token must not dump all tenants).
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	list, err := s.Sites.List(r.Context())
 	if err != nil {
 		s.fail(w, err)

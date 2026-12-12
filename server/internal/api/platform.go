@@ -33,10 +33,20 @@ type identity struct {
 
 // identify resolves session, Basic, API key and share-slab credentials.
 func (s *Server) identify(r *http.Request) (identity, bool) {
-	// Public share links grant read-only access to one site's GET endpoints.
+	// Public share links grant read-only access to a small allowlist of
+	// analytics GET endpoints for their site. Everything else (people,
+	// sessions, revenue, shares/grants and integration settings) stays
+	// behind a real login. Segment-locked links get no ?share= access
+	// at all: their segment is only enforced by the dedicated share
+	// endpoint, so honouring them here would leak unfiltered data.
 	if slug := strings.TrimSpace(r.URL.Query().Get("share")); slug != "" && r.Method == http.MethodGet && r.PathValue("id") != "" {
-		if sh, err := s.Users.ShareBySlug(r.Context(), slug); err == nil && sh.SiteID == r.PathValue("id") && shareUnlocked(r, sh) {
-			return identity{role: users.RoleViewer, share: true}, true
+		switch r.Pattern {
+		case "GET /api/v1/sites/{id}/stats", "GET /api/v1/sites/{id}/activity",
+			"GET /api/v1/sites/{id}/live", "GET /api/v1/sites/{id}/breakdown",
+			"GET /api/v1/sites/{id}/annotations":
+			if sh, err := s.Users.ShareBySlug(r.Context(), slug); err == nil && sh.SiteID == r.PathValue("id") && sh.SegmentID == "" && shareUnlocked(r, sh) {
+				return identity{role: users.RoleViewer, share: true}, true
+			}
 		}
 		return identity{}, false
 	}

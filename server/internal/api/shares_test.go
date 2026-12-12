@@ -76,8 +76,14 @@ func TestSharePasswordAndSegmentLock(t *testing.T) {
 	if rr := do(t, h, http.MethodGet, path+"/widget", nil, nil); rr.Code != http.StatusNotFound {
 		t.Fatalf("locked widget: %d %s", rr.Code, rr.Body)
 	}
-	if rr := do(t, h, http.MethodGet, "/api/v1/sites/"+st.ID+"/stats?range=24h&share="+sh.Slug, nil, cookie); rr.Code != http.StatusOK {
-		t.Fatalf("share-scoped stats with unlock cookie: %d %s", rr.Code, rr.Body)
+	// A segment-locked share must not read the unfiltered per-site API:
+	// its segment is only enforced by the dedicated share endpoint above.
+	if rr := do(t, h, http.MethodGet, "/api/v1/sites/"+st.ID+"/stats?range=24h&share="+sh.Slug, nil, cookie); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("share-scoped stats for locked share: %d %s", rr.Code, rr.Body)
+	}
+	// Nor may any share identity reach non-analytics endpoints.
+	if rr := do(t, h, http.MethodGet, "/api/v1/sites/"+st.ID+"/people?share="+sh.Slug, nil, cookie); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("share-scoped people: %d %s", rr.Code, rr.Body)
 	}
 
 	// Clearing the password keeps the slug and the segment lock.
