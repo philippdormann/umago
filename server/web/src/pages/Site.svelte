@@ -66,6 +66,30 @@
   let conditions = $state<Condition[]>(conditionsFromURL(location.search, DIMS))
   const filters = $derived<Filters>(flatFilters(conditions))
   const hasFilters = $derived(conditions.length > 0)
+  // Dashboard sections as tabs: Overview is the summary (chart + main
+  // breakdowns); Audience, Behavior and Performance hold the deep dives that
+  // used to stretch the page into one long scroll. The active tab rides in
+  // ?tab= so a link can open straight on a section; filter changes preserve it.
+  type DashTab = 'overview' | 'audience' | 'behavior' | 'performance'
+  const DASH_TABS: DashTab[] = ['overview', 'audience', 'behavior', 'performance']
+  const tabFromURL = (): DashTab => {
+    const t = new URLSearchParams(location.search).get('tab')
+    return t !== null && DASH_TABS.includes(t as DashTab) ? (t as DashTab) : 'overview'
+  }
+  let tab = $state<DashTab>(tabFromURL())
+  let tabsEl = $state<HTMLElement | null>(null)
+  function gotoTab(next: DashTab, scrollToTabs = false) {
+    tab = next
+    const q = new URLSearchParams(location.search)
+    if (next === 'overview') q.delete('tab')
+    else q.set('tab', next)
+    const s = q.toString()
+    history.pushState(null, '', location.pathname + (s ? '?' + s : ''))
+    if (scrollToTabs)
+      requestAnimationFrame(() =>
+        tabsEl?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }),
+      )
+  }
   function setConditions(next: Condition[]) {
     conditions = next
     const q = new URLSearchParams(location.search)
@@ -87,7 +111,10 @@
   }
   const select = (dim: Dim) => (r: BarRow) => toggleFilter(dim, r.key === '∅' ? '' : r.key === 'direct' ? '' : r.key === 'XX' ? '' : r.key)
   $effect(() => {
-    const onPop = () => (conditions = conditionsFromURL(location.search, DIMS))
+    const onPop = () => {
+      conditions = conditionsFromURL(location.search, DIMS)
+      tab = tabFromURL()
+    }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   })
@@ -565,6 +592,14 @@
   $effect(() => {
     loadAnomalies()
   })
+  // The Performance tab carries the anomaly count so detections stay visible
+  // even while another section is showing.
+  const dashTabOptions = $derived<{ value: DashTab; label: string }[]>([
+    { value: 'overview', label: 'Overview' },
+    { value: 'audience', label: 'Audience' },
+    { value: 'behavior', label: 'Behavior' },
+    { value: 'performance', label: anomalies.length > 0 ? `Performance (${anomalies.length})` : 'Performance' },
+  ])
 
   // Per-site grants + visitor badge (site Settings panel).
   let grants = $state<Grant[]>([])
@@ -1558,6 +1593,12 @@
       </div>
     {:else}
     <div in:pageIn class="stack">
+      <div class="dash-tabs" bind:this={tabsEl}>
+        <Segment options={dashTabOptions} value={tab} gap={20} label="Dashboard sections" onchange={(v) => gotoTab(v)} />
+      </div>
+
+      {#if tab === 'overview'}
+      <div class="tab-panel" role="tabpanel" aria-label="Overview">
       <div class="chart-wrap">
         {#if stats.truncated}<span class="trunc-badge" title="Filtered views come from raw events, which are kept {stats.retention_days ?? ''} days">Cut to retention{stats.retention_days ? `, ${stats.retention_days} days` : ''}</span>{/if}
         <div class="chart-head">
@@ -1614,7 +1655,7 @@
           </BarList>
           </div>
         {/if}
-        <Realtime minutes={liveData?.minutes ?? Array(30).fill(0)} total={liveData?.total_30m ?? 0} onmore={() => { mapView = 'live'; document.querySelector('.map-section')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }) }} />
+        <Realtime minutes={liveData?.minutes ?? Array(30).fill(0)} total={liveData?.total_30m ?? 0} onmore={() => { mapView = 'live'; gotoTab('audience', true) }} />
         {#if google?.connected && !hasFilters}
           <BarList title="Search terms" rows={termRows.slice(0, TOP_TERMS)} empty={range === '24h' ? 'Google reports search terms two to three days late' : 'No Google search terms for this range yet'} onmore={more('search')} />
         {/if}
@@ -1653,6 +1694,33 @@
           tab={adsTab}
           ontab={(v) => (adsTab = v)}
         />
+      </div>
+
+      </div>
+      {:else if tab === 'audience'}
+      <div class="tab-panel" role="tabpanel" aria-label="Audience">
+      <div class="map-section" use:lazyMaps>
+        <div class="head">
+          <h2 class="card-title">{mapView === 'live' ? 'Live' : 'Visitors by country'}</h2>
+          <div class="map-controls">
+            <span class="hint">{mapView === 'live' ? `${liveData?.total ?? live} online` : `${stats.breakdowns.country.length} ${stats.breakdowns.country.length === 1 ? 'country' : 'countries'}`}</span>
+            <Segment options={[{ value: 'live', label: 'Live' }, { value: 'range', label: range }]} value={mapView} gap={14} label="Map view" onchange={(v) => (mapView = v)} />
+          </div>
+        </div>
+        {#if mapView === 'live'}
+          {#if LiveMap && liveData}
+            <LiveMap live={liveData} home={site.home_country || topCountry} />
+          {:else}
+            <div class="map-placeholder tall"></div>
+          {/if}
+        {:else if WorldMap}
+          <WorldMap rows={stats.breakdowns.country} home={site.home_country || topCountry} />
+        {:else}
+          <div class="map-placeholder"></div>
+        {/if}
+      </div>
+
+      <div class="grid">
         <BarList
           title="Locations"
           rows={locations}
@@ -1676,49 +1744,7 @@
         >
           {#snippet icon(r)}{#if deviceTab !== 'language'}<BrandIcon kind={deviceTab} name={r.key} />{/if}{/snippet}
         </BarList>
-        {#if events.length > 0}
-          <BarList title="Events" rows={events} onmore={more('event')} onselect={select('event')} selected={selectedKey('event')} />
-        {/if}
       </div>
-
-      <div class="map-section" use:lazyMaps>
-        <div class="head">
-          <h2 class="card-title">{mapView === 'live' ? 'Live' : 'Visitors by country'}</h2>
-          <div class="map-controls">
-            <span class="hint">{mapView === 'live' ? `${liveData?.total ?? live} online` : `${stats.breakdowns.country.length} ${stats.breakdowns.country.length === 1 ? 'country' : 'countries'}`}</span>
-            <Segment options={[{ value: 'live', label: 'Live' }, { value: 'range', label: range }]} value={mapView} gap={14} label="Map view" onchange={(v) => (mapView = v)} />
-          </div>
-        </div>
-        {#if mapView === 'live'}
-          {#if LiveMap && liveData}
-            <LiveMap live={liveData} home={site.home_country || topCountry} />
-          {:else}
-            <div class="map-placeholder tall"></div>
-          {/if}
-        {:else if WorldMap}
-          <WorldMap rows={stats.breakdowns.country} home={site.home_country || topCountry} />
-        {:else}
-          <div class="map-placeholder"></div>
-        {/if}
-      </div>
-
-      {#if hasVitals && vitals}
-        <div class="panel">
-          <div class="head"><h2 class="card-title">Web vitals</h2><span class="hint">Needs data-performance on the snippet</span></div>
-          <div class="vitals">
-            {#each vitalTiles as [label, st, unit] (label)}
-              <div class="vital"><span class="vital-label">{label}</span><b>{st.count ? fmtNum(Math.round(st.p75)) + unit : '-'}</b><span class="hint">p75 · {fmtNum(st.count)} samples</span></div>
-            {/each}
-          </div>
-          {#if vitals.paths.length > 0}
-            <div class="slow-paths">
-              {#each vitals.paths.slice(0, 5) as p (p.path)}
-                <div class="prop-row"><span>{p.path}</span><span class="muted">LCP p75 {fmtNum(Math.round(p.p75))}ms · {fmtNum(p.count)}</span></div>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      {/if}
 
       <div class="panel">
         <div class="head"><h2 class="card-title">Sessions</h2><span class="hint">{sessionsTruncated ? 'Cut to retention' : `${sessions.length} recent visits`}</span></div>
@@ -1735,6 +1761,12 @@
           <p class="muted">No visits in this range.</p>
         {/if}
       </div>
+      </div>
+      {:else if tab === 'behavior'}
+      <div class="tab-panel" role="tabpanel" aria-label="Behavior">
+      {#if events.length > 0}
+        <BarList title="Events" rows={events} onmore={more('event')} onselect={select('event')} selected={selectedKey('event')} />
+      {/if}
 
       <div class="panel">
         <div class="head"><h2 class="card-title">Funnels</h2><button type="button" class="plain" onclick={() => editFunnel()}>New funnel</button></div>
@@ -1815,18 +1847,6 @@
       </div>
 
       <div class="panel">
-        <div class="head"><h2 class="card-title">Anomalies</h2><span class="hint">Yesterday vs the same weekday over previous weeks</span></div>
-        {#each anomalies as a (a.metric + a.dim + a.dim_key + a.at)}
-          <div class="funnel-row">
-            <span class="funnel-step-label">{a.direction === 'down' ? '−' : '+'}{Math.abs(a.deviation_percent).toFixed(0)}% {a.metric}{a.dim_key ? ` · ${a.dim}=${a.dim_key}` : ''}</span>
-            <span class="muted">{fmtNum(Math.round(a.actual))} vs expected {fmtNum(Math.round(a.expected))} ({a.at})</span>
-          </div>
-        {:else}
-          <p class="muted">Nothing unusual yesterday. Anomaly alert rules (Slack, Telegram, webhook) fire from Settings → Notifications.</p>
-        {/each}
-      </div>
-
-      <div class="panel">
         <div class="head">
           <h2 class="card-title">Journeys</h2>
           <span class="hint">{journeys ? `${fmtNum(journeys.visits)} visits${journeysTruncated ? ' · cut to retention' : ''}` : journeysTruncated ? 'Cut to retention' : 'Loading…'}</span>
@@ -1872,6 +1892,40 @@
           <p class="muted">Loading…</p>
         {/if}
       </div>
+      </div>
+      {:else}
+      <div class="tab-panel" role="tabpanel" aria-label="Performance">
+      {#if hasVitals && vitals}
+        <div class="panel">
+          <div class="head"><h2 class="card-title">Web vitals</h2><span class="hint">Needs data-performance on the snippet</span></div>
+          <div class="vitals">
+            {#each vitalTiles as [label, st, unit] (label)}
+              <div class="vital"><span class="vital-label">{label}</span><b>{st.count ? fmtNum(Math.round(st.p75)) + unit : '-'}</b><span class="hint">p75 · {fmtNum(st.count)} samples</span></div>
+            {/each}
+          </div>
+          {#if vitals.paths.length > 0}
+            <div class="slow-paths">
+              {#each vitals.paths.slice(0, 5) as p (p.path)}
+                <div class="prop-row"><span>{p.path}</span><span class="muted">LCP p75 {fmtNum(Math.round(p.p75))}ms · {fmtNum(p.count)}</span></div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      <div class="panel">
+        <div class="head"><h2 class="card-title">Anomalies</h2><span class="hint">Yesterday vs the same weekday over previous weeks</span></div>
+        {#each anomalies as a (a.metric + a.dim + a.dim_key + a.at)}
+          <div class="funnel-row">
+            <span class="funnel-step-label">{a.direction === 'down' ? '−' : '+'}{Math.abs(a.deviation_percent).toFixed(0)}% {a.metric}{a.dim_key ? ` · ${a.dim}=${a.dim_key}` : ''}</span>
+            <span class="muted">{fmtNum(Math.round(a.actual))} vs expected {fmtNum(Math.round(a.expected))} ({a.at})</span>
+          </div>
+        {:else}
+          <p class="muted">Nothing unusual yesterday. Anomaly alert rules (Slack, Telegram, webhook) fire from Settings → Notifications.</p>
+        {/each}
+      </div>
+      </div>
+      {/if}
     </div>
     {/if}
   {/key}
@@ -1986,6 +2040,9 @@
   .metrics { display: flex; gap: 28px; flex-wrap: nowrap; }
   .group { display: flex; gap: 28px; padding-left: 28px; border-left: 1px solid var(--up-border-hairline); }
   .stack { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
+  /* Tabs hug their panel: the stack gap still separates the bar from the panel, less the pull-up. */
+  .dash-tabs { display: flex; align-items: center; margin-bottom: -18px; }
+  .tab-panel { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
   .stack > :global(*) { min-width: 0; }
   /* minmax(0, 1fr): a plain 1fr column grows to fit its widest child, which is how cards escaped the viewport on phones. */
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
