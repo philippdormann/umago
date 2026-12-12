@@ -1137,6 +1137,7 @@
     <button type="button" class="plain" class:on={range === 'custom'} onclick={() => { range = 'custom' }}>Custom</button>
     <button type="button" class="plain" class:on={!!compare} disabled={hasFilters} title={hasFilters ? 'Compare is unavailable while filters are active. Clear filters to overlay another window' : `Overlay a comparison window: ${compare ? compareLabel[compare] : 'previous window by default'}. Click again for the next mode`} onclick={cycleCompare}>{compare ? `Compare · ${compareLabel[compare]}` : 'Compare'}</button>
     <a class="plain" href={`/s/${id}/people`} onclick={link} title="Visitors who identified themselves (identify())">People</a>
+    <a class="plain" href={`/api/v1/sites/${id}/export`} download aria-label="Export site data as JSON" title="Download this site and all its daily rollups as one JSON file">Export</a>
     {#if canWrite}<button type="button" class="plain" class:on={settingsOpen} aria-expanded={settingsOpen} aria-controls="site-settings" onclick={() => (settingsOpen = !settingsOpen)}>Settings</button>{/if}
   </div>
   {#if range === 'custom'}
@@ -1429,7 +1430,7 @@
       {/if}
       <div class="setting">
         <div class="text"><div class="label">Export</div><div class="hint">This site and its daily rollups as one JSON file. Download one before resetting.</div></div>
-        <a class="btn" href={`/api/v1/sites/${id}/export`} download>Download</a>
+        <a class="btn" href={`/api/v1/sites/${id}/export`} download>Download JSON</a>
       </div>
       <div class="setting">
         <div class="text"><div class="label">Reset data</div><div class="hint">Deletes every event and rollup for this site. The site, links and funnels stay.</div></div>
