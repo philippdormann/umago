@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,6 +26,13 @@ const (
 	timeout  = 4 * time.Second
 	negative = 7 * 24 * time.Hour  // how long a failed lookup is remembered
 	positive = 30 * 24 * time.Hour // how long a fetched icon is trusted
+	// maxCandidates bounds how many declared icon URLs one host page can
+	// make us fetch; a page listing thousands must not turn a dashboard
+	// view into minutes of outbound requests.
+	maxCandidates = 8
+	// lookupBudget bounds one whole ForDomain resolution (homepage plus
+	// candidates), on top of the per-fetch timeout.
+	lookupBudget = 15 * time.Second
 )
 
 // Fetcher fetches icons.
@@ -32,11 +40,16 @@ type Fetcher struct {
 	client *http.Client
 	db     *database.DB
 	now    func() time.Time
+
+	// inflight singleflights concurrent cache misses per host: only the
+	// leader fetches, followers wait and then take the cached result.
+	mu       sync.Mutex
+	inflight map[string]chan struct{}
 }
 
 // New returns a Fetcher with the shared SSRF-guarded transport.
 func New(db *database.DB) *Fetcher {
-	return &Fetcher{db: db, now: time.Now, client: netguard.Client(timeout)}
+	return &Fetcher{db: db, now: time.Now, client: netguard.Client(timeout), inflight: map[string]chan struct{}{}}
 }
 
 var linkRe = regexp.MustCompile(`(?is)<link\b[^>]*>`)
@@ -123,6 +136,8 @@ func cleanFetchError(err error) error {
 // ForDomain finds the best icon for a domain: the page's declared icons,
 // then /favicon.ico. Returns the bytes and content type.
 func (f *Fetcher) ForDomain(ctx context.Context, domain string) ([]byte, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupBudget)
+	defer cancel()
 	base, err := url.Parse("https://" + domain + "/")
 	if err != nil {
 		return nil, "", err
@@ -130,6 +145,9 @@ func (f *Fetcher) ForDomain(ctx context.Context, domain string) ([]byte, string,
 	candidates := []string{base.ResolveReference(&url.URL{Path: "/favicon.ico"}).String()}
 	if html, ctype, err := f.get(ctx, base.String(), maxHTML); err == nil && strings.Contains(ctype, "html") {
 		candidates = ParseIconLinks(base, string(html))
+		if len(candidates) > maxCandidates {
+			candidates = candidates[:maxCandidates]
+		}
 	}
 	var lastErr error = errors.New("no icon found")
 	for _, c := range candidates {
@@ -204,6 +222,31 @@ func (f *Fetcher) Cached(ctx context.Context, host string) ([]byte, string, erro
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, "", err
 	}
+	// Singleflight concurrent misses for the same host (a dashboard
+	// rendering many rows for one referrer): followers wait for the
+	// leader's cache write, then answer from the fresh cache row.
+	f.mu.Lock()
+	if f.inflight == nil {
+		f.inflight = map[string]chan struct{}{}
+	}
+	if ch, ok := f.inflight[host]; ok {
+		f.mu.Unlock()
+		select {
+		case <-ch:
+			return f.Cached(ctx, host)
+		case <-ctx.Done():
+			return nil, "", ctx.Err()
+		}
+	}
+	done := make(chan struct{})
+	f.inflight[host] = done
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		delete(f.inflight, host)
+		close(done)
+		f.mu.Unlock()
+	}()
 	data, ctype, ferr := f.ForDomain(ctx, host)
 	failedInt := 0
 	if ferr != nil {
