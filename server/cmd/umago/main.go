@@ -89,6 +89,14 @@ func run() error {
 	if err := accounts.Bootstrap(ctx, cfg.AdminUser, cfg.AdminPassword); err != nil {
 		return fmt.Errorf("bootstrap admin: %w", err)
 	}
+	if cfg.AdminUser != "" {
+		if u, err := accounts.GetByUsername(ctx, cfg.AdminUser); err == nil {
+			if h, herr := accounts.PassHash(ctx, u.ID); herr == nil && !users.CheckPassword(h, cfg.AdminPassword) {
+				log.Warn("auth.env_admin_password_mismatch", "user", cfg.AdminUser,
+					"hint", "UMAGO_ADMIN_PASSWORD no longer matches the stored admin password (rotated in the environment, or changed in the UI after bootstrap); the stored password is the effective one")
+			}
+		}
+	}
 	if cfg.MCPToken != "" {
 		log.Info("mcp.enabled", "endpoint", "/mcp")
 	}

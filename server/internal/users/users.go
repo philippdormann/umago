@@ -159,11 +159,29 @@ func CheckPassword(hash, pw string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
 }
 
+// envAdminBootstrappedKey marks that the env admin has been bootstrapped
+// once. After that the row is operator-owned: deleting it stays deleted
+// (no resurrection on restart) and password changes made in the UI are
+// not reverted by the environment values.
+const envAdminBootstrappedKey = "env_admin_bootstrapped"
+
 // Bootstrap ensures the env admin exists as a user row, creating it on
-// first start. It never changes an existing row.
+// first start only. It never changes an existing row.
 func (s *Store) Bootstrap(ctx context.Context, username, password string) error {
 	username = strings.TrimSpace(username)
 	if username == "" || password == "" {
+		return nil
+	}
+	mark := func() error {
+		_, err := s.db.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, 'true')
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, envAdminBootstrappedKey)
+		return err
+	}
+	var marked int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM settings WHERE key = ? AND value = 'true'`, envAdminBootstrappedKey).Scan(&marked); err != nil {
+		return err
+	}
+	if marked > 0 {
 		return nil
 	}
 	var n int
@@ -171,15 +189,29 @@ func (s *Store) Bootstrap(ctx context.Context, username, password string) error 
 		return err
 	}
 	if n > 0 {
-		return nil
+		return mark()
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&total); err != nil {
+		return err
+	}
+	if total > 0 {
+		// Other accounts exist but the env admin does not: it was
+		// deleted before the tombstone existed. Do not resurrect it.
+		return mark()
 	}
 	h, err := HashPassword(password)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO users (id, username, pass_hash, role, created_at) VALUES (?,?,?,?,?)`,
-		ids.New("usr"), username, h, RoleAdmin, ids.Now())
-	return err
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO users (id, username, pass_hash, role, created_at) VALUES (?,?,?,?,?)`,
+		ids.New("usr"), username, h, RoleAdmin, ids.Now()); err != nil {
+		if database.IsUniqueViolation(err) {
+			return mark() // a peer replica bootstrapped first
+		}
+		return err
+	}
+	return mark()
 }
 
 // Create adds a user.
