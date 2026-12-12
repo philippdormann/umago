@@ -128,7 +128,7 @@ Per site:
 - **Anomalies**: yesterday (or the last complete hour) compared with the median of the same slot over previous weeks, per total and top breakdown keys. Breaches beyond your thresholds fire notification rules and pin an explanation annotation on the chart. Set one up with an `anomaly` notification trigger (direction up/down/both, minimum deviation and materiality floor).
 - **Journeys**: the paths visits actually take: top page sequences with share of visits, top pages per step, and top step-to-step flows. Pick 2-7 steps per visit and optionally keep only visits starting at one entry page. Reads raw events, so it reaches back exactly as far as retention.
 - **Live**: a 3D globe of visitors from the last five minutes, dots sized by count, arcs flowing from each country to your home country, refreshed every five seconds. Switch to the range map for the whole window.
-- **Settings** per site: name, domain, default date range, accent colour, home country, owning team, refetch favicon, short links and pixels, public share links, outbound notification rules, and data reset. The default range is the one the dashboard opens on, and the accent replaces the account-wide colour while you are looking at that site.
+- **Settings** per site: name, domain, default date range, accent colour, home country, owning team, refetch favicon, short links and pixels, public share links, outbound notification rules, export download and data reset. The default range is the one the dashboard opens on, and the accent replaces the account-wide colour while you are looking at that site.
 
 ## How it works
 
@@ -289,6 +289,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | GET/PATCH/DELETE | `/api/v1/sites/:id` | admin | Manage `{name?, domain?, home_country?, owner_team_id?}` |
 | POST | `/api/v1/sites/reorder` | admin | `{ids}` in display order |
 | POST | `/api/v1/sites/:id/reset` | admin | Delete the site's events and rollups, keep the site |
+| GET | `/api/v1/sites/:id/export` | admin | One site and its daily rollups as JSON (`umago-export-<domain>-<date>.json`); requires access to that site, share links are refused |
 | GET | `/api/v1/sites/:id/stats?range=` | admin | Totals, previous window, series and top-10 breakdowns. `range=custom&from=&to=` for windows (dates or RFC 3339 timestamps, `90m` for minute buckets). `compare=prev` (default), `week`, `year` or `custom&compare_from=&compare_to=` overlays another window |
 | GET/POST | `/api/v1/sites/:id/annotations?range=` | admin | List chart notes in a window (no range = all) / create `{ts, text?, color?}` |
 | PUT/DELETE | `/api/v1/sites/:id/annotations/:aid` | admin | Edit a note (only supplied fields change) / delete it |
