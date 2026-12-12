@@ -98,7 +98,19 @@ export function conditionsFromURL(search: string, dims: Dim[]): Condition[] {
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as Condition[]
-      if (Array.isArray(parsed)) return parsed.filter((c) => dims.includes(c.dim) && Array.isArray(c.values) && c.values.length > 0)
+      // Validate the whole clause shape, not just dim/values: a crafted
+      // link with a bogus op or non-string values must degrade to the
+      // flat parameters, not render a broken filter state.
+      const ops: Operator[] = ['is', 'is_not', 'contains', 'not_contains']
+      if (Array.isArray(parsed))
+        return parsed.filter(
+          (c) =>
+            dims.includes(c?.dim) &&
+            ops.includes(c?.op) &&
+            Array.isArray(c.values) &&
+            c.values.length > 0 &&
+            c.values.every((v) => typeof v === 'string'),
+        )
     } catch {
       // A broken parameter falls back to the flat links below.
     }
