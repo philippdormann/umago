@@ -281,6 +281,7 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	defer tx.Rollback()
 	for _, q := range []string{
 		`DELETE FROM team_members WHERE user_id = ?`,
+		`DELETE FROM api_tokens WHERE user_id = ?`,
 		`DELETE FROM site_grants WHERE user_id = ?`,
 		`DELETE FROM webauthn_credentials WHERE user_id = ?`,
 		`DELETE FROM backup_codes WHERE user_id = ?`,

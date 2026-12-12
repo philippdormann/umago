@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -83,5 +84,97 @@ func TestSettingsAndTokens(t *testing.T) {
 	}
 	if rr := do(t, h, "GET", "/api/v1/sites", nil, bearer); rr.Code != 401 {
 		t.Fatalf("revoked token still works: %d", rr.Code)
+	}
+}
+
+// System settings are admin-only, and MCP tokens belong to the user who
+// minted them: members keep their own tokens in My profile but can neither
+// read system settings nor see, list-all, or revoke anyone else's token.
+func TestSettingsAdminOnlyAndTokenOwnership(t *testing.T) {
+	s := newPlatformServer(t)
+	h := s.Handler()
+	admin := func(method, path string, body any) *httptestRecorder {
+		return doAs(t, h, method, path, body, "root", "root-password")
+	}
+	for _, tc := range []struct{ username, role string }{{"mem", "member"}, {"vue", "viewer"}} {
+		if rr := admin("POST", "/api/v1/users", map[string]any{"username": tc.username, "password": tc.username + "-password", "role": tc.role}); rr.Code != 201 {
+			t.Fatalf("create %s: %d %s", tc.username, rr.Code, rr.Body)
+		}
+	}
+	member := func(method, path string, body any) *httptestRecorder {
+		return doAs(t, h, method, path, body, "mem", "mem-password")
+	}
+	viewer := func(method, path string, body any) *httptestRecorder {
+		return doAs(t, h, method, path, body, "vue", "vue-password")
+	}
+
+	// System settings: admins only.
+	if rr := member("GET", "/api/v1/settings", nil); rr.Code != 403 {
+		t.Fatalf("member settings read: %d", rr.Code)
+	}
+	if rr := member("PATCH", "/api/v1/settings", map[string]any{"title": "Pwned"}); rr.Code != 403 {
+		t.Fatalf("member settings write: %d", rr.Code)
+	}
+	if rr := viewer("GET", "/api/v1/settings", nil); rr.Code != 403 {
+		t.Fatalf("viewer settings read: %d", rr.Code)
+	}
+	if rr := admin("GET", "/api/v1/settings", nil); rr.Code != 200 || strings.Contains(rr.Body.String(), "Pwned") {
+		t.Fatalf("admin settings read: %d %s", rr.Code, rr.Body)
+	}
+
+	mint := func(who func(string, string, any) *httptestRecorder, name string) (id, secret string) {
+		rr := who("POST", "/api/v1/tokens", map[string]any{"name": name})
+		if rr.Code != 201 {
+			t.Fatalf("mint %s: %d %s", name, rr.Code, rr.Body)
+		}
+		var out struct {
+			Token  struct{ ID string }
+			Secret string
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return out.Token.ID, out.Secret
+	}
+	memberTokenID, memberSecret := mint(member, "member-agent")
+	adminTokenID, _ := mint(admin, "admin-agent")
+	// A legacy ownerless token, as minted before per-user ownership.
+	legacy, _, err := s.Tokens.Create(context.Background(), "", "legacy-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Each signed-in user lists only their own tokens.
+	if rr := member("GET", "/api/v1/tokens", nil); rr.Code != 200 || !strings.Contains(rr.Body.String(), "member-agent") || strings.Contains(rr.Body.String(), "admin-agent") || strings.Contains(rr.Body.String(), "legacy-agent") {
+		t.Fatalf("member token list: %d %s", rr.Code, rr.Body)
+	}
+	if rr := admin("GET", "/api/v1/tokens", nil); rr.Code != 200 || !strings.Contains(rr.Body.String(), "admin-agent") || strings.Contains(rr.Body.String(), "member-agent") {
+		t.Fatalf("admin own token list: %d %s", rr.Code, rr.Body)
+	}
+	// ?all=1 is the admin system overview; members are refused.
+	if rr := member("GET", "/api/v1/tokens?all=1", nil); rr.Code != 403 {
+		t.Fatalf("member list all: %d", rr.Code)
+	}
+	if rr := admin("GET", "/api/v1/tokens?all=1", nil); rr.Code != 200 || !strings.Contains(rr.Body.String(), "member-agent") || !strings.Contains(rr.Body.String(), "admin-agent") || !strings.Contains(rr.Body.String(), "legacy-agent") {
+		t.Fatalf("admin list all: %d %s", rr.Code, rr.Body)
+	}
+	// Cross-user revoke reads as not found; own revoke works and kills it.
+	if rr := member("DELETE", "/api/v1/tokens/"+adminTokenID, nil); rr.Code != 404 {
+		t.Fatalf("member revoke admin token: %d", rr.Code)
+	}
+	if rr := member("DELETE", "/api/v1/tokens/"+legacy.ID, nil); rr.Code != 404 {
+		t.Fatalf("member revoke legacy token: %d", rr.Code)
+	}
+	if rr := viewer("POST", "/api/v1/tokens", map[string]any{"name": "viewer-agent"}); rr.Code != 403 {
+		t.Fatalf("viewer mint: %d", rr.Code)
+	}
+	if rr := member("DELETE", "/api/v1/tokens/"+memberTokenID, nil); rr.Code != 204 {
+		t.Fatalf("member revoke own token: %d %s", rr.Code, rr.Body)
+	}
+	bearer := map[string]string{"Authorization": "Bearer " + memberSecret}
+	if rr := do(t, h, "GET", "/api/v1/sites", nil, bearer); rr.Code != 401 {
+		t.Fatalf("revoked own token still works: %d", rr.Code)
+	}
+	// Admins revoke anybody's token, incl. legacy ownerless ones.
+	if rr := admin("DELETE", "/api/v1/tokens/"+legacy.ID, nil); rr.Code != 204 {
+		t.Fatalf("admin revoke legacy token: %d %s", rr.Code, rr.Body)
 	}
 }

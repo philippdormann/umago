@@ -94,7 +94,7 @@ func TestMCPAuthAuditsAccess(t *testing.T) {
 	if rr := mcpCall(h, "wrong"); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong token: %d", rr.Code)
 	}
-	_, raw, err := s.Tokens.Create(context.Background(), "agent")
+	_, raw, err := s.Tokens.Create(context.Background(), "", "agent")
 	if err != nil {
 		t.Fatal(err)
 	}

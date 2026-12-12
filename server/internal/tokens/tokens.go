@@ -25,10 +25,15 @@ var ErrInvalid = errors.New("invalid token")
 const Prefix = "umago_tok_"
 
 // Token is a minted API token (never carries the secret after creation).
+// UserID is the account that minted it; "" marks a legacy token minted
+// before per-user ownership (or by a credential with no user row, such as
+// the env admin login), which only admins administer.
 type Token struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	Prefix     string `json:"prefix"`
+	UserID     string `json:"user_id,omitempty"`
+	Username   string `json:"username,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	LastUsedAt string `json:"last_used_at,omitempty"`
 }
@@ -44,8 +49,9 @@ type Store struct {
 // New returns a Store.
 func New(db *database.DB) *Store { return &Store{db: db, touched: map[string]time.Time{}} }
 
-// Create mints a token and returns it with the raw secret.
-func (s *Store) Create(ctx context.Context, name string) (Token, string, error) {
+// Create mints a token owned by userID ("" for legacy/ownerless tokens)
+// and returns it with the raw secret.
+func (s *Store) Create(ctx context.Context, userID, name string) (Token, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = "API token"
@@ -54,25 +60,25 @@ func (s *Store) Create(ctx context.Context, name string) (Token, string, error) 
 		return Token{}, "", fmt.Errorf("%w: name must be 60 characters or fewer", ErrInvalid)
 	}
 	raw := Prefix + ids.Random(20)
-	t := Token{ID: ids.New("tok"), Name: name, Prefix: raw[:len(Prefix)+6], CreatedAt: ids.Now()}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens (id, name, token_hash, prefix, created_at) VALUES (?,?,?,?,?)`, t.ID, t.Name, auth.Hash(raw), t.Prefix, t.CreatedAt)
+	t := Token{ID: ids.New("tok"), Name: name, Prefix: raw[:len(Prefix)+6], UserID: userID, CreatedAt: ids.Now()}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens (id, name, token_hash, prefix, user_id, created_at) VALUES (?,?,?,?,?,?)`, t.ID, t.Name, auth.Hash(raw), t.Prefix, t.UserID, t.CreatedAt)
 	if err != nil {
 		return Token{}, "", err
 	}
 	return t, raw, nil
 }
 
-// List returns every token, newest first.
-func (s *Store) List(ctx context.Context) ([]Token, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, prefix, created_at, last_used_at FROM api_tokens ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+const tokenCols = `t.id, t.name, t.prefix, t.user_id, COALESCE(u.username, ''), t.created_at, t.last_used_at`
+
+func scanTokens(rows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}) ([]Token, error) {
 	out := []Token{}
 	for rows.Next() {
 		var t Token
-		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.CreatedAt, &t.LastUsedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.UserID, &t.Username, &t.CreatedAt, &t.LastUsedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -80,9 +86,42 @@ func (s *Store) List(ctx context.Context) ([]Token, error) {
 	return out, rows.Err()
 }
 
+// List returns every token, newest first (admin/system view).
+func (s *Store) List(ctx context.Context) ([]Token, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+tokenCols+` FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id ORDER BY t.created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTokens(rows)
+}
+
+// ListForUser returns only the tokens owned by userID, newest first.
+func (s *Store) ListForUser(ctx context.Context, userID string) ([]Token, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+tokenCols+` FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.user_id = ? ORDER BY t.created_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTokens(rows)
+}
+
 // Delete revokes a token.
 func (s *Store) Delete(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteForUser revokes a token only when userID owns it; a token owned by
+// someone else reads as not found rather than leaking its existence.
+func (s *Store) DeleteForUser(ctx context.Context, id, userID string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
 		return err
 	}
@@ -98,9 +137,12 @@ func (s *Store) Authenticate(ctx context.Context, raw string) (Token, bool) {
 		return Token{}, false
 	}
 	var t Token
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, prefix, created_at, last_used_at FROM api_tokens WHERE token_hash = ?`, auth.Hash(raw)).
-		Scan(&t.ID, &t.Name, &t.Prefix, &t.CreatedAt, &t.LastUsedAt)
-	if err != nil {
+	var disabled int
+	err := s.db.QueryRowContext(ctx, `SELECT `+tokenCols+`, COALESCE(u.disabled, 0) FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?`, auth.Hash(raw)).
+		Scan(&t.ID, &t.Name, &t.Prefix, &t.UserID, &t.Username, &t.CreatedAt, &t.LastUsedAt, &disabled)
+	if err != nil || disabled != 0 {
+		// A disabled owner's tokens stop working with their account, like
+		// their sessions; ownerless (legacy/env) tokens are unaffected.
 		return Token{}, false
 	}
 	s.mu.Lock()

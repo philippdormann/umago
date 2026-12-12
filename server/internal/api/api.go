@@ -363,7 +363,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /api/v1/settings", s.adminAuth(s.updateSettings))
 	mux.Handle("GET /api/v1/tokens", s.adminAuth(s.listTokens))
 	mux.Handle("POST /api/v1/tokens", s.adminAuth(s.createToken))
-	mux.Handle("DELETE /api/v1/tokens/{id}", s.adminAuth(s.deleteToken))
+	// {tid}, not {id}: adminAuth reads {id} as a site id for team scoping.
+	mux.Handle("DELETE /api/v1/tokens/{tid}", s.adminAuth(s.deleteToken))
 	mux.Handle("GET /api/v1/keys", s.adminAuth(s.listKeys))
 	mux.Handle("POST /api/v1/keys", s.adminAuth(s.createKey))
 	mux.Handle("POST /api/v1/keys/{id}/rotate", s.adminAuth(s.rotateKey))
@@ -1139,7 +1140,13 @@ func (s *Server) theme(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"accent": g.Accent, "title": g.Title, "script_name": s.scriptNames()[0]})
 }
 
+// getSettings/updateSettings are the system settings: global admins only
+// (requireAdmin still lets global API keys read them). The public theme
+// endpoint above keeps serving accent/title to signed-out visitors.
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	g, err := s.Settings.General(r.Context(), s.RetentionDays, s.RetentionFromEnv)
 	if err != nil {
 		s.fail(w, err)
@@ -1149,6 +1156,9 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	var p settings.Patch
 	if !readJSON(w, r, &p) {
 		return
@@ -1161,8 +1171,37 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, g)
 }
 
+// listTokens serves My profile by default: a signed-in user sees only the
+// tokens they minted. ?all=1 (admins only) is the system-settings overview.
+// Credentials with no user row (env admin, API keys) have no "own" tokens,
+// so they get the full list, matching requireAdmin's GET semantics.
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
-	list, err := s.Tokens.List(r.Context())
+	id, ok := s.identify(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "login_required", "sign in to Umago")
+		return
+	}
+	if id.mcpToken {
+		writeError(w, http.StatusForbidden, "forbidden", "an MCP token cannot list tokens")
+		return
+	}
+	all := r.URL.Query().Get("all") == "1"
+	if all && !id.isAdmin {
+		writeError(w, http.StatusForbidden, "forbidden", "admins only")
+		return
+	}
+	var list []tokens.Token
+	var err error
+	switch {
+	case all || id.userID == "":
+		if !id.isAdmin && !id.global {
+			writeError(w, http.StatusForbidden, "forbidden", "admins only")
+			return
+		}
+		list, err = s.Tokens.List(r.Context())
+	default:
+		list, err = s.Tokens.ListForUser(r.Context(), id.userID)
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -1170,24 +1209,54 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": list, "env_token_set": s.MCPToken != ""})
 }
 
+// createToken mints a token for the caller's own account (My profile).
+// Admins acting without a user row (env login, admin API keys) mint
+// ownerless tokens, which stay visible in the system overview.
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.identify(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "login_required", "sign in to Umago")
+		return
+	}
+	if id.mcpToken || (id.userID == "" && !id.isAdmin) {
+		writeError(w, http.StatusForbidden, "forbidden", "sign in as a user (or admin) to mint a token")
+		return
+	}
 	var in struct {
 		Name string `json:"name"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	t, raw, err := s.Tokens.Create(r.Context(), in.Name)
+	t, raw, err := s.Tokens.Create(r.Context(), id.userID, in.Name)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.Log.Info("token.created", "id", t.ID, "name", t.Name)
+	s.Log.Info("token.created", "id", t.ID, "name", t.Name, "user_id", id.userID)
 	writeJSON(w, http.StatusCreated, map[string]any{"token": t, "secret": raw})
 }
 
 func (s *Server) deleteToken(w http.ResponseWriter, r *http.Request) {
-	if err := s.Tokens.Delete(r.Context(), r.PathValue("id")); err != nil {
+	id, ok := s.identify(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "login_required", "sign in to Umago")
+		return
+	}
+	var err error
+	switch {
+	case id.mcpToken:
+		writeError(w, http.StatusForbidden, "forbidden", "an MCP token cannot revoke tokens")
+		return
+	case id.isAdmin:
+		err = s.Tokens.Delete(r.Context(), r.PathValue("tid"))
+	case id.userID != "":
+		err = s.Tokens.DeleteForUser(r.Context(), r.PathValue("tid"), id.userID)
+	default:
+		writeError(w, http.StatusForbidden, "forbidden", "admins only")
+		return
+	}
+	if err != nil {
 		s.fail(w, err)
 		return
 	}

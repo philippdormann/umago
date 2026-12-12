@@ -757,7 +757,7 @@
     "/api/v1/settings": {
       "get": {
         "tags": ["admin"],
-        "summary": "General settings",
+        "summary": "System settings (admins only)",
         "responses": { "200": { "description": "settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GeneralSettings" } } } } }
       },
       "patch": {
@@ -770,12 +770,13 @@
     "/api/v1/tokens": {
       "get": {
         "tags": ["admin"],
-        "summary": "List MCP tokens",
+        "summary": "List your MCP tokens (?all=1 lists every user's, admins only)",
+        "parameters": [{ "name": "all", "in": "query", "schema": { "type": "string" } }],
         "responses": { "200": { "description": "tokens", "content": { "application/json": { "schema": { "type": "object" } } } } }
       },
       "post": {
         "tags": ["admin"],
-        "summary": "Mint an MCP token (secret shown once, GET-only)",
+        "summary": "Mint an MCP token for your own account (secret shown once, GET-only)",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } } } } },
         "responses": { "201": { "description": "token and secret", "content": { "application/json": { "schema": { "type": "object" } } } } }
       }
@@ -783,7 +784,7 @@
     "/api/v1/tokens/{id}": {
       "delete": {
         "tags": ["admin"],
-        "summary": "Revoke an MCP token",
+        "summary": "Revoke an MCP token (your own, or any token as admin)",
         "parameters": [{ "$ref": "#/components/parameters/TokenId" }],
         "responses": { "204": { "description": "revoked" } }
       }
