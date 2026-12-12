@@ -65,8 +65,20 @@ func (s *Service) Connect(ctx context.Context, siteID string, in Input) (Connect
 		}
 		u, err := url.Parse(srv)
 		local := err == nil && u.Scheme == "http" && enrich.LocalHost(u.Hostname())
-		if err != nil || u.Host == "" || (u.Scheme != "https" && !local) {
-			return Connection{}, fmt.Errorf("%w: server must be an https URL", ErrInvalid)
+		// Public Polar endpoints only: the stored access token is sent
+		// to this host as a Bearer credential, so an arbitrary https
+		// host would exfiltrate it. Plain http stays localhost-only
+		// (local development against a test double).
+		polarHost := err == nil && (u.Hostname() == "api.polar.sh" || u.Hostname() == "sandbox-api.polar.sh" || strings.HasSuffix(u.Hostname(), ".polar.sh"))
+		if err != nil || u.Host == "" || !((u.Scheme == "https" && polarHost) || local) {
+			return Connection{}, fmt.Errorf("%w: server must be an https polar.sh URL (http is allowed for localhost development)", ErrInvalid)
+		}
+		// Changing the API host while keeping the stored token would
+		// send that token to the new host. Require the token to be
+		// supplied again in the same request that changes the host.
+		newToken := in.AccessToken != nil && strings.TrimSpace(*in.AccessToken) != ""
+		if hostOf(c.Server) != hostOf(srv) && !newToken {
+			return Connection{}, fmt.Errorf("%w: supply a new access token when changing the Polar server", ErrInvalid)
 		}
 		c.Server = srv
 	}
@@ -90,6 +102,14 @@ func (s *Service) Connect(ctx context.Context, siteID string, in Input) (Connect
 	}
 	go s.syncDetached(siteID)
 	return s.Store.Get(ctx, siteID)
+}
+
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 // backfill is how far the first pull reaches.

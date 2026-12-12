@@ -276,6 +276,25 @@ func (s *Store) normalise(in Input, existing *Rule) (Rule, error) {
 		if r.ChatID == "" {
 			return r, fmt.Errorf("%w: telegram needs a chat_id", ErrInvalid)
 		}
+		// The bot token travels in the request path to the configured
+		// API base. Changing that host while silently keeping the
+		// stored token would hand the token to the new host, so a host
+		// change requires the token to be supplied again.
+		if existing != nil && strings.TrimSpace(in.Token) == "" {
+			baseHost := func(raw string) string {
+				if strings.TrimSpace(raw) == "" {
+					return "api.telegram.org"
+				}
+				u, err := url.Parse(raw)
+				if err != nil {
+					return ""
+				}
+				return strings.ToLower(u.Hostname())
+			}
+			if baseHost(r.URL) != baseHost(existing.URL) {
+				return r, fmt.Errorf("%w: supply the bot token again when changing the Telegram API host", ErrInvalid)
+			}
+		}
 	} else if r.URL == "" {
 		return r, fmt.Errorf("%w: url is required for %s", ErrInvalid, channel)
 	}
