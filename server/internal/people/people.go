@@ -110,8 +110,10 @@ func (s *Store) List(ctx context.Context, siteID, query, sort string, limit, off
 		FROM daily_users WHERE site_id = ?`
 	args := []any{siteID}
 	if query != "" {
-		q += ` AND distinct_id LIKE ? ESCAPE '\'`
-		args = append(args, "%"+escapeLike(query)+"%")
+		// LOWER() on both sides: bare LIKE is case-insensitive on
+		// SQLite but case-sensitive on Postgres.
+		q += ` AND LOWER(distinct_id) LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(strings.ToLower(query))+"%")
 	}
 	q += ` GROUP BY distinct_id ORDER BY ` + order + ` LIMIT ? OFFSET ?`
 	args = append(args, limit, offset)
