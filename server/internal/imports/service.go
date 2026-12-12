@@ -76,11 +76,15 @@ type Service struct {
 
 	store *jobStore
 	once  sync.Once
+	// sem bounds concurrently running jobs: each spools and parses its
+	// own file and commits batches, so unbounded parallelism multiplies
+	// disk, CPU and SQLite write-lock pressure per concurrent writer.
+	sem chan struct{}
 }
 
 // New returns a service with the default rollup horizon.
 func New(db *database.DB, st *settings.Store, log *slog.Logger) *Service {
-	return &Service{DB: db, Settings: st, Log: log, RollupDays: 365, store: &jobStore{db: db}}
+	return &Service{DB: db, Settings: st, Log: log, RollupDays: 365, store: &jobStore{db: db}, sem: make(chan struct{}, 2)}
 }
 
 // recover marks jobs from a previous process as failed. Their spooled files
@@ -252,6 +256,10 @@ func (s *Service) Start(ctx context.Context, site sites.Site, format Format, fil
 
 // run parses the spooled file and commits events in bounded transactions.
 func (s *Service) run(id, path string, site sites.Site, format Format, filename string) {
+	if s.sem != nil {
+		s.sem <- struct{}{}
+		defer func() { <-s.sem }()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	defer os.Remove(path)

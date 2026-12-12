@@ -27,9 +27,15 @@ import (
 const (
 	MaxUploadBytes  int64 = 100 << 20
 	MaxZipEntrySize int64 = 100 << 20
-	MaxRows               = 100000
-	MaxPerRow             = 2000
-	MaxPreviewRows        = 5
+	// MaxZipTotalBytes caps cumulative decompressed bytes across all
+	// entries: the upload cap bounds compressed size, and a zip of
+	// highly compressible entries could otherwise expand far past it
+	// while producing zero counted rows.
+	MaxZipTotalBytes int64 = 200 << 20
+	MaxZipEntries          = 50
+	MaxRows                = 100000
+	MaxPerRow              = 2000
+	MaxPreviewRows         = 5
 )
 
 // errStop ends a walk after a cap is hit without treating that as a failure.
@@ -373,7 +379,15 @@ func walkZip(ctx context.Context, path string, format Format, fn func(rawRow) er
 		return *st, fmt.Errorf("invalid zip: %w", err)
 	}
 	defer zr.Close()
+	var decompressed int64
+	budgeted := func(r io.Reader) io.Reader {
+		return &zipBudgetReader{r: r, total: &decompressed}
+	}
 	for _, entry := range zr.File {
+		if st.Files >= MaxZipEntries {
+			st.Truncated = true
+			break
+		}
 		if entry.FileInfo().IsDir() || st.Truncated {
 			continue
 		}
@@ -392,7 +406,7 @@ func walkZip(ctx context.Context, path string, format Format, fn func(rawRow) er
 			return *st, err
 		}
 		st.Files++
-		limited := io.LimitReader(rc, MaxZipEntrySize+1)
+		limited := budgeted(io.LimitReader(rc, MaxZipEntrySize+1))
 		if strings.EqualFold(filepath.Ext(name), ".csv") || strings.EqualFold(filepath.Ext(name), ".tsv") {
 			err = walkCSV(limited, name, format, fn)
 		} else {
@@ -407,6 +421,22 @@ func walkZip(ctx context.Context, path string, format Format, fn func(rawRow) er
 		}
 	}
 	return *st, nil
+}
+
+// zipBudgetReader counts decompressed bytes across zip entries and
+// stops the walk once the cumulative budget is exhausted.
+type zipBudgetReader struct {
+	r     io.Reader
+	total *int64
+}
+
+func (b *zipBudgetReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	*b.total += int64(n)
+	if *b.total > MaxZipTotalBytes {
+		return n, errStop
+	}
+	return n, err
 }
 
 // walkCSV reads one record at a time; a malformed line is skipped rather
