@@ -53,7 +53,10 @@ func TestParseConditionsBackwardCompat(t *testing.T) {
 	flat := url.Values{}
 	flat.Set("ref", "google.com")
 	flat.Set("page", "Other")
-	c := ParseConditions(flat)
+	c, err := ParseConditions(flat)
+	if err != nil {
+		t.Fatalf("flat link err: %v", err)
+	}
 	if len(c) != 1 || c[0].Dim != "ref" || c[0].Op != OpIs || c[0].Values[0] != "google.com" {
 		t.Fatalf("flat link: %+v", c)
 	}
@@ -61,7 +64,7 @@ func TestParseConditionsBackwardCompat(t *testing.T) {
 	if encoded.Get("ref") != "google.com" || encoded.Get("f") != "" {
 		t.Fatalf("flat encoding: %s", encoded.Encode())
 	}
-	if got := ParseConditions(encoded); len(got) != 1 || got[0].Values[0] != "google.com" {
+	if got, err := ParseConditions(encoded); err != nil || len(got) != 1 || got[0].Values[0] != "google.com" {
 		t.Fatalf("roundtrip: %+v", got)
 	}
 
@@ -70,7 +73,10 @@ func TestParseConditionsBackwardCompat(t *testing.T) {
 	if q.Get("f") == "" {
 		t.Fatal("advanced conditions need the f parameter")
 	}
-	got := ParseConditions(q)
+	got, err := ParseConditions(q)
+	if err != nil {
+		t.Fatalf("advanced parse err: %v", err)
+	}
 	if len(got) != 1 || got[0].Op != OpContains || len(got[0].Values) != 2 {
 		t.Fatalf("advanced roundtrip: %+v", got)
 	}

@@ -42,8 +42,13 @@ func (s *Server) siteStats(w http.ResponseWriter, r *http.Request) {
 		rangeError(w)
 		return
 	}
+	conditions, err := stats.ParseConditions(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
 	var sum stats.Summary
-	if conditions := stats.ParseConditions(r.URL.Query()); len(conditions) > 0 {
+	if len(conditions) > 0 {
 		sum, err = s.Stats.SegmentedSummaryCustom(r.Context(), st.ID, rng, from, to, bucket, now, 10, conditions, s.retentionDays(r))
 	} else if rng == "custom" {
 		sum, err = s.Stats.SummaryCustom(r.Context(), st.ID, from, to, bucket, 10)
@@ -133,8 +138,13 @@ func (s *Server) siteBreakdown(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
+	conditions, err := stats.ParseConditions(q)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
 	var rows []stats.Row
-	if conditions := stats.ParseConditions(q); len(conditions) > 0 {
+	if len(conditions) > 0 {
 		rows, err = s.Stats.SegmentedBreakdownCustom(r.Context(), st.ID, dim, from, to, p.limit, p.offset, conditions)
 	} else {
 		rows, err = s.Stats.BreakdownCustom(r.Context(), st.ID, dim, from, to, p.limit, p.offset)

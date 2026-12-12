@@ -94,16 +94,23 @@ type Conditions []Condition
 // ParseConditions reads the advanced "f" query parameter (JSON conditions,
 // so shareable URLs keep operators and multiple values) and falls back to
 // the flat dimension parameters used by the original dashboard links.
-func ParseConditions(q url.Values) Conditions {
+//
+// A malformed or emptied "f" is an error rather than a silent fallback
+// to unfiltered data: a caller who asked for a filter must never be
+// handed all-traffic numbers labelled as filtered.
+func ParseConditions(q url.Values) (Conditions, error) {
 	if raw := q.Get("f"); raw != "" {
 		var c Conditions
-		if json.Unmarshal([]byte(raw), &c) == nil {
-			if c = c.normalize(); len(c) > 0 {
-				return c
-			}
+		if err := json.Unmarshal([]byte(raw), &c); err != nil {
+			return nil, fmt.Errorf("invalid f parameter: %w", err)
 		}
+		n := c.normalize()
+		if len(n) != len(c) {
+			return nil, fmt.Errorf("filter conditions are invalid or exceed the supported bounds")
+		}
+		return n, nil
 	}
-	return ParseFilters(q).Conditions()
+	return ParseFilters(q).Conditions(), nil
 }
 
 // Query encodes conditions as URL parameters. Flat links stay readable; a

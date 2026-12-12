@@ -127,10 +127,23 @@ func (t *tools) resolve(ctx context.Context, ref string) (sites.Site, error) {
 			return s, nil
 		}
 	}
+	var fuzzy []sites.Site
 	for _, s := range list {
 		if strings.Contains(strings.ToLower(s.Name), ref) || strings.Contains(strings.ToLower(s.Domain), ref) {
-			return s, nil
+			fuzzy = append(fuzzy, s)
 		}
+	}
+	if len(fuzzy) == 1 {
+		return fuzzy[0], nil
+	}
+	if len(fuzzy) > 1 {
+		// Answering for the wrong site is worse than asking: name the
+		// candidates so the caller can pick an exact id or domain.
+		names := make([]string, len(fuzzy))
+		for i, s := range fuzzy {
+			names[i] = s.Domain
+		}
+		return sites.Site{}, fmt.Errorf("site %q is ambiguous (matches %s); use an exact id or domain", ref, strings.Join(names, ", "))
 	}
 	return sites.Site{}, fmt.Errorf("no site matches %q; call list_sites", ref)
 }
@@ -665,25 +678,41 @@ func (t *tools) filters(in map[string]string) stats.Filters {
 // subject to the same validation and bounds as a saved segment.
 func (t *tools) conditions(flat map[string]string, advanced []ConditionIn) (stats.Conditions, error) {
 	out := stats.Conditions{}
+	seenDims := map[string]bool{}
 	for _, c := range advanced {
 		dim := strings.ToLower(strings.TrimSpace(c.Dim))
 		if !stats.ValidDim(dim) {
 			return nil, fmt.Errorf("unknown filter dimension %q", c.Dim)
 		}
+		if seenDims[dim] {
+			return nil, fmt.Errorf("duplicate filter dimension %q: combine its values into one clause", dim)
+		}
+		seenDims[dim] = true
 		op := stats.NormalizeOp(c.Op)
 		if op == "" {
 			return nil, fmt.Errorf("filter op must be is, is_not, contains or not_contains, got %q", c.Op)
 		}
 		values := make([]string, 0, len(c.Values))
 		for _, v := range c.Values {
-			values = append(values, strings.TrimSpace(v))
+			v = strings.TrimSpace(v)
+			// Normalize would silently drop these; error instead so
+			// the caller never gets unfiltered numbers for a filter
+			// they believe was applied.
+			if len(v) > 500 || v == "Other" {
+				return nil, fmt.Errorf("filter value for %s is invalid or too long (max 500 characters)", dim)
+			}
+			values = append(values, v)
 		}
 		if len(values) == 0 {
 			return nil, fmt.Errorf("filter for %s needs at least one value", dim)
 		}
 		out = append(out, stats.Condition{Dim: dim, Op: op, Values: values})
 	}
-	return append(out, t.filters(flat).Conditions()...).Normalize(), nil
+	normalized := append(out, t.filters(flat).Conditions()...).Normalize()
+	if len(advanced) > 0 && len(normalized) == 0 {
+		return nil, fmt.Errorf("filter conditions are invalid or exceed the supported bounds")
+	}
+	return normalized, nil
 }
 
 func (t *tools) retention(ctx context.Context) int {
@@ -691,6 +720,17 @@ func (t *tools) retention(ctx context.Context) int {
 		return t.st.RetentionDays(ctx)
 	}
 	return 7
+}
+
+// retentionWindow clips a raw-event window to the retention floor the
+// way the REST handlers do, reporting whether anything was clipped so
+// partial answers are never presented as a full quiet window.
+func (t *tools) retentionWindow(ctx context.Context, from time.Time) (time.Time, bool) {
+	floor := t.st.Now().UTC().AddDate(0, 0, -t.retention(ctx)).Truncate(24 * time.Hour)
+	if floor.After(from) {
+		return floor, true
+	}
+	return from, false
 }
 
 func boolPtr(b bool) *bool { return &b }
@@ -708,6 +748,9 @@ type FunnelOut struct {
 	Funnel string         `json:"funnel"`
 	Range  string         `json:"range"`
 	Result funnels.Result `json:"result" jsonschema:"per-step visitors, rates and overall conversion"`
+	// Truncated reports the requested range reached past raw-event
+	// retention, so the result covers only the retained window.
+	Truncated bool `json:"truncated,omitempty" jsonschema:"true when the range was clipped to the raw-event retention window"`
 }
 
 func (t *tools) funnel(ctx context.Context, _ *sdk.CallToolRequest, in FunnelIn) (*sdk.CallToolResult, FunnelOut, error) {
@@ -738,11 +781,12 @@ func (t *tools) funnel(ctx context.Context, _ *sdk.CallToolRequest, in FunnelIn)
 		return nil, FunnelOut{}, fmt.Errorf("no such funnel")
 	}
 	from, to, _ := stats.Window(rng, t.st.Now())
+	from, truncated := t.retentionWindow(ctx, from)
 	res, err := t.st.Funnels.Evaluate(ctx, s.ID, found.Steps, from, to)
 	if err != nil {
 		return nil, FunnelOut{}, err
 	}
-	return nil, FunnelOut{Site: s.Name, Funnel: found.Name, Range: rng, Result: res}, nil
+	return nil, FunnelOut{Site: s.Name, Funnel: found.Name, Range: rng, Result: res, Truncated: truncated}, nil
 }
 
 // ---- journey ----
@@ -759,6 +803,9 @@ type JourneyOut struct {
 	Site     string          `json:"site"`
 	Range    string          `json:"range"`
 	Journeys journeys.Report `json:"journeys"`
+	// Truncated reports the requested range reached past raw-event
+	// retention, so the report covers only the retained window.
+	Truncated bool `json:"truncated,omitempty" jsonschema:"true when the range was clipped to the raw-event retention window"`
 }
 
 func (t *tools) journey(ctx context.Context, _ *sdk.CallToolRequest, in JourneyIn) (*sdk.CallToolResult, JourneyOut, error) {
@@ -779,11 +826,12 @@ func (t *tools) journey(ctx context.Context, _ *sdk.CallToolRequest, in JourneyI
 		return nil, JourneyOut{}, fmt.Errorf("journeys are not configured")
 	}
 	from, to, _ := stats.Window(rng, t.st.Now())
+	from, truncated := t.retentionWindow(ctx, from)
 	res, err := t.st.Journeys.Report(ctx, s.ID, from, to, steps, limit, 0, strings.TrimSpace(in.Start))
 	if err != nil {
 		return nil, JourneyOut{}, err
 	}
-	return nil, JourneyOut{Site: s.Name, Range: rng, Journeys: res}, nil
+	return nil, JourneyOut{Site: s.Name, Range: rng, Journeys: res, Truncated: truncated}, nil
 }
 
 // ---- sessions ----
@@ -797,6 +845,9 @@ type SessionsOut struct {
 	Site     string           `json:"site"`
 	Range    string           `json:"range"`
 	Sessions []stats.VisitRow `json:"sessions" jsonschema:"newest first"`
+	// Truncated reports the requested range reached past raw-event
+	// retention, so the list covers only the retained window.
+	Truncated bool `json:"truncated,omitempty" jsonschema:"true when the range was clipped to the raw-event retention window"`
 }
 
 func (t *tools) sessions(ctx context.Context, _ *sdk.CallToolRequest, in SessionsIn) (*sdk.CallToolResult, SessionsOut, error) {
@@ -810,11 +861,12 @@ func (t *tools) sessions(ctx context.Context, _ *sdk.CallToolRequest, in Session
 	}
 	limit := clampLimit(in.Limit, 100, 500)
 	from, to, _ := stats.Window(rng, t.st.Now())
+	from, truncated := t.retentionWindow(ctx, from)
 	rows, err := t.st.Stats.Sessions(ctx, s.ID, from, to, limit, 0)
 	if err != nil {
 		return nil, SessionsOut{}, err
 	}
-	return nil, SessionsOut{Site: s.Name, Range: rng, Sessions: rows}, nil
+	return nil, SessionsOut{Site: s.Name, Range: rng, Sessions: rows, Truncated: truncated}, nil
 }
 
 // ---- vitals ----
