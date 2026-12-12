@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/base64"
 	"net/http"
+	"strings"
 
 	"github.com/philippdormann/umago/server/internal/enrich"
 	"github.com/philippdormann/umago/server/internal/events"
@@ -70,11 +71,15 @@ func (s *Server) click(w http.ResponseWriter, r *http.Request, kind string) {
 		writeError(w, http.StatusNotFound, "not_found", "no such link")
 		return
 	}
-	ua := enrich.ParseUA(r.UserAgent(), 0)
-	if ua.Bot {
+	// Honour Do Not Track and Global Privacy Control here too, not just
+	// on collect: the redirect/GIF still happens, nothing is recorded.
+	doNotTrack := strings.TrimSpace(r.Header.Get("DNT")) == "1" || strings.TrimSpace(r.Header.Get("Sec-GPC")) == "1"
+	uaStr := events.CapString(r.UserAgent(), 512)
+	ua := enrich.ParseUA(uaStr, 0)
+	if ua.Bot || doNotTrack {
 		// Bots follow links too; count the click but keep it simple.
 	} else {
-		visitor := events.VisitorHash(salt, site.ID, s.clientIP(r), r.UserAgent())
+		visitor := events.VisitorHash(salt, site.ID, s.clientIP(r), uaStr)
 		visit, verr := events.Visit(r.Context(), s.DB, site.ID, visitor, now)
 		if verr == nil {
 			refHost := enrich.Referrer(r.Referer(), site.Domain)

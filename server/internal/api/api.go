@@ -476,7 +476,7 @@ func (s *Server) mcpAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		remote := s.clientIP(r)
 		if !requests.allow(remote) {
-			s.Log.Warn("mcp.rate_limited", "remote", remote, "scope", "requests")
+			s.Log.Warn("mcp.rate_limited", "remote", redactIP(remote), "scope", "requests")
 			w.Header().Set("Retry-After", "60")
 			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many MCP requests, retry in a minute")
 			return
@@ -487,12 +487,12 @@ func (s *Server) mcpAuth(next http.Handler) http.Handler {
 		}
 		deny := func(reason, msg string) {
 			if !failures.allow(remote) {
-				s.Log.Warn("mcp.rate_limited", "remote", remote, "scope", "auth_failures")
+				s.Log.Warn("mcp.rate_limited", "remote", redactIP(remote), "scope", "auth_failures")
 				w.Header().Set("Retry-After", "60")
 				writeError(w, http.StatusTooManyRequests, "rate_limited", "too many failed MCP logins, retry in a minute")
 				return
 			}
-			s.Log.Warn("mcp.auth_failed", "remote", remote, "reason", reason)
+			s.Log.Warn("mcp.auth_failed", "remote", redactIP(remote), "reason", reason)
 			writeError(w, http.StatusUnauthorized, "unauthorized", msg)
 		}
 		credential := ""
@@ -514,7 +514,7 @@ func (s *Server) mcpAuth(next http.Handler) http.Handler {
 			deny("missing_credentials", "an MCP token (UMAGO_MCP_TOKEN) or admin login is required: Authorization: Bearer ...")
 			return
 		}
-		s.Log.Info("mcp.access", "remote", remote, "credential", credential, "method", r.Method)
+		s.Log.Info("mcp.access", "remote", redactIP(remote), "credential", credential, "method", r.Method)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -649,19 +649,27 @@ func (s *Server) ingest(r *http.Request, in collectBody) {
 		return
 	}
 	ip := s.clientIP(r)
-	visitor := events.VisitorHash(salt, site.ID, ip, r.UserAgent())
+	// Headers bypass the body limits, and real user agents are well
+	// under 512 bytes: cap before hashing/queueing so an absurd header
+	// cannot cost megabytes of hashing, queue retention and UA parsing
+	// per hit.
+	ua := events.CapString(r.UserAgent(), 512)
+	visitor := events.VisitorHash(salt, site.ID, ip, ua)
 	visit, err := events.Visit(ctx, s.DB, site.ID, visitor, now)
 	if err != nil {
 		s.Log.Error("collect.visit_failed", "error", err.Error())
 		return
 	}
-	refHost := enrich.Referrer(in.Referrer, site.Domain)
+	// Cap derived fields too: they persist into 365-day rollups as keys,
+	// and a long subdomain/referrer would otherwise survive verbatim.
+	refHost := events.CapString(enrich.Referrer(in.Referrer, site.Domain), 200)
+	host = events.CapString(host, 253)
 	utmSrc, utmMed, utmCamp, utmCont, utmTerm := enrich.UTMTags(in.URL)
 	ads := enrich.ParseAdTags(in.URL)
-	country, region := enrich.Country(r.Header, in.TZ), enrich.Region(in.TZ)
+	country, region := enrich.Country(r.Header, in.TZ), events.CapString(enrich.Region(in.TZ), 100)
 	// The user-agent parse and the GeoIP lookup run later, in the writer's
 	// flush loop; the request path only carries their raw inputs.
-	raw := &events.RawHit{UserAgent: r.UserAgent(), ScreenWidth: in.Width}
+	raw := &events.RawHit{UserAgent: ua, ScreenWidth: in.Width}
 	if s.GeoIP != nil && enrich.HeaderCountry(r.Header) == "" {
 		raw.IP = ip
 	}
@@ -718,11 +726,21 @@ func (s *Server) EnrichBatch(batch []events.Event) []events.Event {
 			loc[raw.IP] = [2]string{country, city}
 		}
 	}
+	type uaKey struct {
+		ua    string
+		width int
+	}
+	parsed := make(map[uaKey]enrich.UA, len(batch))
 	out := batch[:0]
 	for i := range batch {
 		e := batch[i]
 		if raw := e.Raw; raw != nil {
-			ua := enrich.ParseUA(raw.UserAgent, raw.ScreenWidth)
+			k := uaKey{raw.UserAgent, raw.ScreenWidth}
+			ua, seen := parsed[k]
+			if !seen {
+				ua = enrich.ParseUA(raw.UserAgent, raw.ScreenWidth)
+				parsed[k] = ua
+			}
 			if ua.Bot {
 				continue
 			}
@@ -1575,7 +1593,10 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if err := s.DB.PingContext(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded", "database": err.Error()})
+		// Generic only: raw driver errors can carry DSN/host details,
+		// and this legacy probe is unauthenticated (detail lives in
+		// /readyz checks and the server log).
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded", "database": "unavailable"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "queued_drops": strconv.FormatInt(s.Writer.Dropped(), 10)})
