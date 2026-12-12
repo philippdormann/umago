@@ -54,6 +54,17 @@ func TestSettingsAndTokens(t *testing.T) {
 	if rr := do(t, h, "POST", "/api/v1/sites", map[string]any{"domain": "x.example"}, bearer); rr.Code != 403 {
 		t.Fatalf("token POST should be read-only: %d", rr.Code)
 	}
+	// MCP is off by default: even a valid token gets 404 until an admin
+	// turns the endpoint on.
+	if rr := admin("GET", "/api/v1/settings", nil); !strings.Contains(rr.Body.String(), `"mcp_enabled":false`) {
+		t.Fatalf("mcp should default to off: %s", rr.Body)
+	}
+	if rr := do(t, h, "POST", "/mcp", `{}`, bearer); rr.Code != 404 {
+		t.Fatalf("mcp should be off by default: %d %s", rr.Code, rr.Body)
+	}
+	if rr := admin("PATCH", "/api/v1/settings", map[string]any{"mcp_enabled": true}); rr.Code != 200 {
+		t.Fatalf("enable mcp: %d", rr.Code)
+	}
 	if rr := do(t, h, "POST", "/mcp", `{}`, bearer); rr.Code == 401 {
 		t.Fatalf("token should open /mcp: %d %s", rr.Code, rr.Body)
 	}
@@ -67,7 +78,6 @@ func TestSettingsAndTokens(t *testing.T) {
 	if rr := do(t, h, "POST", "/mcp", `{}`, bearer); rr.Code != 404 {
 		t.Fatalf("mcp should be off: %d", rr.Code)
 	}
-	admin("PATCH", "/api/v1/settings", map[string]any{"mcp_enabled": true})
 	if rr := admin("DELETE", "/api/v1/tokens/"+minted.Token.ID, nil); rr.Code != 204 {
 		t.Fatalf("revoke: %d", rr.Code)
 	}

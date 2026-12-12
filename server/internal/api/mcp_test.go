@@ -28,6 +28,7 @@ func (a authed) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestMCPEndToEnd(t *testing.T) {
 	s := newServer(t, "chris", "correct-horse")
 	s.MCPToken = "sixteen-char-token-ok"
+	enableMCP(t, s)
 	s.TrustProxy = true
 	fixed := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	s.Now = func() time.Time { return fixed }

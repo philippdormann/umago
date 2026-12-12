@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/philippdormann/umago/server/internal/settings"
 )
 
 func mcpCall(h http.Handler, token string) *httptest.ResponseRecorder {
@@ -25,9 +27,19 @@ func okHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 }
 
+// enableMCP turns /mcp on: it is off by default, so tests that exercise an
+// enabled endpoint opt in explicitly.
+func enableMCP(t *testing.T, s *Server) {
+	t.Helper()
+	if err := s.Settings.Set(context.Background(), settings.KeyMCPEnabled, "true"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMCPAuthRateLimitsRequests(t *testing.T) {
 	s := newServer(t, "chris", "correct-horse")
 	s.MCPToken = "sixteen-char-token-ok"
+	enableMCP(t, s)
 	h := s.mcpAuth(okHandler())
 
 	for i := 0; i < mcpRequestsPerMinute; i++ {
@@ -47,6 +59,7 @@ func TestMCPAuthRateLimitsRequests(t *testing.T) {
 func TestMCPAuthRateLimitsFailedLogins(t *testing.T) {
 	s := newServer(t, "chris", "correct-horse")
 	s.MCPToken = "sixteen-char-token-ok"
+	enableMCP(t, s)
 	h := s.mcpAuth(okHandler())
 
 	for i := 0; i < mcpAuthFailuresPerMinute; i++ {
@@ -70,6 +83,7 @@ func TestMCPAuthRateLimitsFailedLogins(t *testing.T) {
 func TestMCPAuthAuditsAccess(t *testing.T) {
 	s := newServer(t, "chris", "correct-horse")
 	s.MCPToken = "sixteen-char-token-ok"
+	enableMCP(t, s)
 	var buf bytes.Buffer
 	s.Log = slog.New(slog.NewTextHandler(&buf, nil))
 	h := s.mcpAuth(okHandler())

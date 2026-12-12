@@ -49,7 +49,7 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 const (
 	KeyAccent              = "accent"                // hex colour, e.g. #7C83E8
 	KeyTitle               = "title"                 // wordmark shown in the header
-	KeyMCPEnabled          = "mcp_enabled"           // "false" turns /mcp off; unset = on
+	KeyMCPEnabled          = "mcp_enabled"           // "true" turns /mcp on; unset = off
 	KeyRetentionDays       = "retention_days"        // raw event retention; env overrides
 	KeyRollupRetentionDays = "rollup_retention_days" // hourly/daily/visit rollup retention
 )
@@ -86,7 +86,7 @@ const DefaultAccent = "#7C83E8"
 // General reads the settings-page values. defRetention is the configured
 // default; fromEnv says the environment pins it.
 func (s *Store) General(ctx context.Context, defRetention int, fromEnv bool) (General, error) {
-	g := General{Accent: DefaultAccent, Title: "Umago", MCPEnabled: true, RetentionDays: defRetention, RetentionFromEnv: fromEnv, RollupRetentionDays: DefaultRollupRetentionDays}
+	g := General{Accent: DefaultAccent, Title: "Umago", RetentionDays: defRetention, RetentionFromEnv: fromEnv, RollupRetentionDays: DefaultRollupRetentionDays}
 	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings WHERE key IN (?,?,?,?,?)`, KeyAccent, KeyTitle, KeyMCPEnabled, KeyRetentionDays, KeyRollupRetentionDays)
 	if err != nil {
 		return g, err
@@ -107,7 +107,7 @@ func (s *Store) General(ctx context.Context, defRetention int, fromEnv bool) (Ge
 				g.Title = v
 			}
 		case KeyMCPEnabled:
-			g.MCPEnabled = v != "false"
+			g.MCPEnabled = v == "true"
 		case KeyRetentionDays:
 			if !fromEnv {
 				if n, err := strconv.Atoi(v); err == nil && n >= 2 {
