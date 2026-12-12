@@ -83,11 +83,13 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	roleChanged := false
 	if in.Role != nil {
 		if err := s.Users.SetRole(r.Context(), uid, *in.Role); err != nil {
 			s.fail(w, err)
 			return
 		}
+		roleChanged = *in.Role != target.Role
 	}
 	passwordChanged := false
 	if in.Password != nil {
@@ -109,10 +111,14 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Password changes and disabling kill live sessions everywhere (the
-	// shared store is authoritative; Admin clears this replica's cache).
-	if passwordChanged || (in.Disabled != nil && *in.Disabled) {
-		_ = s.Admin.RevokeUserSessions(r.Context(), uid, "")
+	// Password changes, role changes and disabling kill live sessions
+	// (the shared store is authoritative; Admin clears this replica's
+	// cache). A demotion that left sessions alive would keep the old
+	// role until expiry.
+	if passwordChanged || roleChanged || (in.Disabled != nil && *in.Disabled) {
+		if err := s.Admin.RevokeUserSessions(r.Context(), uid, ""); err != nil {
+			s.Log.Error("user.sessions_revoke_failed", "user_id", uid, "error", err.Error())
+		}
 	}
 	u, err := s.Users.Get(r.Context(), uid)
 	if err != nil {
@@ -135,6 +141,12 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 	if err := s.Users.Delete(r.Context(), uid); err != nil {
 		s.fail(w, err)
 		return
+	}
+	// Deleting the row does not clear this replica's in-memory session
+	// cache; without this the deleted user's cookie stays a live session
+	// until expiry here.
+	if err := s.Admin.RevokeUserSessions(r.Context(), uid, ""); err != nil {
+		s.Log.Error("user.sessions_revoke_failed", "user_id", uid, "error", err.Error())
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -359,12 +359,23 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if groupsMapped && !created && u.Role != role {
-		_ = s.Users.SetRole(ctx, u.ID, role)
-		u.Role = role
+		if err := s.Users.SetRole(ctx, u.ID, role); err != nil {
+			s.Log.Error("oidc.set_role_failed", "user_id", u.ID, "error", err.Error())
+		} else {
+			u.Role = role
+			// Existing sessions carry the old role in their cached
+			// identity; end them (the session minted below is the fresh
+			// one, so this does not log this login out).
+			if err := s.Admin.RevokeUserSessions(ctx, u.ID, ""); err != nil {
+				s.Log.Error("oidc.sessions_revoke_failed", "user_id", u.ID, "error", err.Error())
+			}
+		}
 	}
 	if s.OIDCSyncTeams {
 		for _, g := range claims.Groups {
-			_ = s.Users.EnsureTeamMembership(ctx, g, u.ID, users.TeamMember)
+			if err := s.Users.EnsureTeamMembership(ctx, g, u.ID, users.TeamMember); err != nil {
+				s.Log.Error("oidc.team_sync_failed", "user_id", u.ID, "group", g, "error", err.Error())
+			}
 		}
 	}
 	tok, ok := s.Admin.NewSessionForUser(ctx, u.ID, "oidc", auth.MetaFromRequest(r, s.clientIP(r)))

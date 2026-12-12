@@ -21,6 +21,12 @@ const SessionCookie = "umago_session"
 // SessionTTL is how long an admin login lasts.
 const SessionTTL = 30 * 24 * time.Hour
 
+// sessionCacheTTL bounds how long a cached session identity is trusted
+// without revalidating against the store. Revocation, disabling, role
+// changes and password changes made on another replica therefore take
+// effect here within this window instead of at the 30-day expiry.
+const sessionCacheTTL = time.Minute
+
 // pendingTTL is how long a 2FA challenge stays valid.
 const pendingTTL = 5 * time.Minute
 
@@ -51,6 +57,7 @@ type Session struct {
 
 type cachedSession struct {
 	exp      time.Time
+	checked  time.Time // last passed through the store (or minted here)
 	userID   string
 	username string
 	role     string
@@ -240,7 +247,7 @@ func (a *Admin) newSession(ctx context.Context, userID, pwHash, username, role s
 	tok := "umago_sess_" + ids.Random(20)
 	exp := a.now().Add(SessionTTL)
 	a.mu.Lock()
-	a.sessions[Hash(tok)] = cachedSession{exp: exp, userID: userID, username: username, role: role, envAdmin: envAdmin}
+	a.sessions[Hash(tok)] = cachedSession{exp: exp, checked: a.now(), userID: userID, username: username, role: role, envAdmin: envAdmin}
 	a.mu.Unlock()
 	if a.store != nil {
 		_ = a.store.SaveWithMeta(ctx, Hash(tok), pwHash, exp, userID, kind, meta.IP, meta.UserAgent)
@@ -280,9 +287,9 @@ func (a *Admin) SessionsForUser(ctx context.Context, userID, currentHash string,
 }
 
 // RevokeUserSessions drops every session for userID across this replica's
-// cache and the shared store (the store is authoritative for other
-// replicas, whose caches expire on their next DB resolution — a revoked
-// row fails lookup there too).
+// cache and the shared store. Other replicas revalidate cached sessions
+// against the store at least every sessionCacheTTL, so a revoked row
+// fails lookup there within that window.
 func (a *Admin) RevokeUserSessions(ctx context.Context, userID, keepToken string) error {
 	keepHash := ""
 	if keepToken != "" {
@@ -340,12 +347,20 @@ func (a *Admin) Identity(ctx context.Context, token string) (Session, bool) {
 	a.mu.Lock()
 	cached, ok := a.sessions[h]
 	a.mu.Unlock()
+	if ok && a.store != nil && (cached.checked.IsZero() || a.now().Sub(cached.checked) > sessionCacheTTL) {
+		// Stale cache entry: fall through to the store so revocation,
+		// disable, role and password changes made elsewhere apply here.
+		ok = false
+	}
 	if !ok && a.store != nil {
 		pw, userID, storedExp, found, err := a.store.Lookup(ctx, h)
 		if err != nil || !found {
+			a.mu.Lock()
+			delete(a.sessions, h)
+			a.mu.Unlock()
 			return Session{}, false
 		}
-		cached = cachedSession{exp: storedExp, userID: userID, envAdmin: userID == ""}
+		cached = cachedSession{exp: storedExp, checked: a.now(), userID: userID, envAdmin: userID == ""}
 		if userID == "" {
 			if !Equal(pw, a.password) {
 				return Session{}, false
@@ -401,20 +416,33 @@ func (a *Admin) RequestIdentity(r *http.Request) (Session, bool) {
 		}
 	}
 	if u, p, ok := r.BasicAuth(); ok {
+		// Basic credentials get the same login limiter as the form login;
+		// without it this path allowed unlimited guessing on every
+		// adminAuth endpoint (the env-admin compare is fast SHA-256).
+		key := loginKey(u)
+		if !a.limiter.Allow(key) {
+			return Session{}, false
+		}
 		if a.users != nil {
 			usr, err := a.users.GetByUsername(r.Context(), u)
 			if err != nil {
+				users.CheckPassword(dummyPasswordHash, p)
+				a.limiter.Fail(key)
 				return Session{}, false
 			}
 			h, err := a.users.PassHash(r.Context(), usr.ID)
 			if err != nil || !users.CheckPassword(h, p) || usr.TOTPEnabled || usr.Disabled {
+				a.limiter.Fail(key)
 				return Session{}, false
 			}
+			a.limiter.Reset(key)
 			return Session{UserID: usr.ID, Username: usr.Username, Role: usr.Role}, true
 		}
 		if a.Check(u, p) {
+			a.limiter.Reset(key)
 			return Session{UserID: "", Username: a.username, Role: users.RoleAdmin, EnvAdmin: true}, true
 		}
+		a.limiter.Fail(key)
 	}
 	return Session{}, false
 }
