@@ -1,6 +1,7 @@
 <script lang="ts">
   // General settings: overview, appearance, security, users, teams, keys, MCP and API tokens, retention, location, data export and import.
-  import { api, IMPORT_FORMATS, type APIKey, type GeneralSettings, type GeoIPStatus, type ImportFormat, type ImportJob, type ImportPreview, type Member, type Site, type Status, type Team, type Token, type User } from '../lib/api'
+  import { api, IMPORT_FORMATS, type APIKey, type GeneralSettings, type GeoIPStatus, type ImportFormat, type ImportJob, type ImportPreview, type Member, type PasskeyCredential, type SessionInfo, type Site, type Status, type Team, type Token, type User } from '../lib/api'
+  import { creationOptions, credentialJSON, supportsWebAuthn } from '../lib/webauthn'
   import { fmtAgo, fmtExact, fmtNum } from '../lib/format'
   import { isHex, setBaseAccent } from '../lib/accent'
   import { panel, reorder } from '../lib/motion'
@@ -79,6 +80,10 @@
   let totpCode = $state('')
   let backupCodes = $state<string[]>([])
   let totpPassword = $state('')
+  // Passkeys + active sessions for the signed-in account.
+  let passkeys = $state<PasskeyCredential[]>([])
+  let passkeyName = $state('')
+  let mySessions = $state<SessionInfo[]>([])
   // Data import: dry-run preview and background job progress.
   let sites = $state<Site[]>([])
   let importSite = $state('')
@@ -118,9 +123,11 @@
       sites = sl?.sites ?? []
       importJobs = il?.jobs ?? []
       if (!importSite && sites.length) importSite = sites[0].id
-      const [tp, ks] = await Promise.all([api.totpStatus().catch(() => null), api.keys().catch(() => null)])
+      const [tp, ks, pk, ss] = await Promise.all([api.totpStatus().catch(() => null), api.keys().catch(() => null), api.webauthnCredentials().catch(() => null), api.mySessions().catch(() => null)])
       if (tp) totpOn = tp.enabled
       if (ks) keys = ks.keys
+      if (pk) passkeys = pk.credentials
+      if (ss) mySessions = ss.sessions
       if (isAdmin) {
         const [us, ts, gi] = await Promise.all([api.users().catch(() => null), api.teams().catch(() => null), api.geoip().catch(() => null)])
         if (us) users = us.users
@@ -468,6 +475,43 @@
       error = e.message
     }
   }
+  async function registerPasskey() {
+    try {
+      error = ''
+      const { session_id, options } = await api.webauthnRegisterBegin()
+      const cred = (await navigator.credentials.create({ publicKey: creationOptions(options) })) as PublicKeyCredential
+      if (!cred) throw new Error('No passkey was created.')
+      await api.webauthnRegisterFinish(session_id, passkeyName.trim() || 'Passkey', credentialJSON(cred))
+      passkeyName = ''
+      passkeys = (await api.webauthnCredentials()).credentials
+    } catch (e: any) {
+      error = e?.name === 'NotAllowedError' ? 'Passkey setup was cancelled.' : (e.message ?? 'Passkey setup failed.')
+    }
+  }
+  async function deletePasskey(id: string) {
+    try {
+      await api.deleteWebauthnCredential(id)
+      passkeys = passkeys.filter((p) => p.id !== id)
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+  async function revokeSession(id: string) {
+    try {
+      await api.revokeSession(id)
+      mySessions = mySessions.filter((x) => x.id !== id)
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+  async function revokeOtherSessions() {
+    try {
+      await api.revokeAllSessions()
+      mySessions = mySessions.filter((x) => x.current)
+    } catch (e: any) {
+      error = e.message
+    }
+  }
   async function disableTotp() {
     try {
       await api.totpDisable(totpPassword)
@@ -651,6 +695,41 @@
         <div class="hint">{me.username || '-'}{me.role ? ` · ${me.role}` : ''}</div>
       </div>
     </div>
+    {#if supportsWebAuthn()}
+    <div class="setting">
+      <div class="text">
+        <div class="label">Passkeys</div>
+        <div class="hint">Phishing-resistant sign-in with Touch ID, Face ID or a security key. A passkey sign-in does not need the TOTP code.</div>
+      </div>
+      <div class="ctl narrow"><Input bind:value={passkeyName} placeholder="Passkey name (optional)" aria-label="Passkey name" /></div>
+      <Button variant="secondary" size="sm" onclick={registerPasskey}>Add passkey</Button>
+    </div>
+    {#each passkeys as pk (pk.id)}
+      <div class="row">
+        <div class="text">
+          <div class="name">{pk.name || 'Passkey'}</div>
+          <div class="hint">added <span title={pk.created_at}>{fmtAgo(pk.created_at)}</span>{#if pk.last_used_at} · last used {fmtAgo(pk.last_used_at)}{/if}</div>
+        </div>
+        <button type="button" class="plain remove" title="Delete passkey" aria-label="Delete passkey" onclick={() => deletePasskey(pk.id)}>×</button>
+      </div>
+    {/each}
+    {/if}
+    <div class="setting">
+      <div class="text">
+        <div class="label">Active sessions</div>
+        <div class="hint">Devices signed in to your account. Revoking one signs it out everywhere.</div>
+      </div>
+      {#if mySessions.length > 1}<Button variant="secondary" size="sm" onclick={revokeOtherSessions}>Sign out others</Button>{/if}
+    </div>
+    {#each mySessions as ss (ss.id)}
+      <div class="row">
+        <div class="text">
+          <div class="name">{ss.kind}{#if ss.current} · this device{/if}</div>
+          <div class="hint">{ss.ip ? `${ss.ip} · ` : ''}{ss.user_agent || 'Unknown device'} · since {fmtAgo(ss.created_at)}</div>
+        </div>
+        {#if !ss.current}<button type="button" class="plain remove" title="Revoke session" aria-label="Revoke session" onclick={() => revokeSession(ss.id)}>×</button>{/if}
+      </div>
+    {/each}
   </section>
     </Tabs.Content>
 

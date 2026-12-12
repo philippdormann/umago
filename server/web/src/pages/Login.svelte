@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api } from '../lib/api'
+  import { api, type AuthProviders } from '../lib/api'
+  import { credentialJSON, requestOptions, supportsWebAuthn } from '../lib/webauthn'
   import Input from '../lib/ui/Input.svelte'
   import Button from '../lib/ui/Button.svelte'
 
@@ -31,6 +32,27 @@
     } catch (e: any) {
       error = e.status === 401 ? 'Wrong username or password.' : e.message
       password = ''
+    } finally {
+      busy = false
+    }
+  }
+
+  let providers = $state<AuthProviders | null>(null)
+  $effect(() => {
+    api.providers().then((p) => (providers = p)).catch(() => {})
+  })
+
+  async function passkeyLogin() {
+    busy = true
+    error = ''
+    try {
+      const { session_id, options } = await api.webauthnLoginBegin(username.trim() || undefined)
+      const cred = (await navigator.credentials.get({ publicKey: requestOptions(options) })) as PublicKeyCredential
+      if (!cred) throw new Error('No passkey used.')
+      await api.webauthnLoginFinish(session_id, credentialJSON(cred))
+      onsuccess()
+    } catch (e: any) {
+      error = e?.name === 'NotAllowedError' ? 'Passkey sign-in was cancelled.' : (e.message ?? 'Passkey sign-in failed.')
     } finally {
       busy = false
     }
@@ -71,6 +93,12 @@
       {#if error}<p id="login-error" class="error" role="alert">{error}</p>{/if}
       <Button type="submit" disabled={busy || !username || !password}>{busy ? 'Signing in' : 'Sign in'}</Button>
     </form>
+    {#if providers?.webauthn.enabled && supportsWebAuthn()}
+      <Button variant="secondary" disabled={busy} onclick={passkeyLogin}>Sign in with passkey</Button>
+    {/if}
+    {#if providers?.oidc.enabled}
+      <a class="sso" href="/api/v1/auth/oidc/login">Sign in with SSO</a>
+    {/if}
   {:else}
     <p class="secondary">Two-factor check for {username}. Enter a code from your authenticator app or a backup code.</p>
     <form
@@ -107,4 +135,6 @@
   .error { color: var(--up-degraded-strong); text-align: center; }
   .plain { background: none; border: none; padding: 0; cursor: pointer; font: var(--up-type-ui); color: var(--up-text-muted); align-self: center; }
   .plain:hover { color: var(--up-ink); }
+  .sso { font: var(--up-type-ui); color: var(--up-text-muted); text-align: center; text-decoration: none; }
+  .sso:hover { color: var(--up-ink); }
 </style>

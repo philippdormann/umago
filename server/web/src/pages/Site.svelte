@@ -1,6 +1,6 @@
 <script lang="ts">
   // Per-site dashboard: metrics, chart, breakdowns, world map, settings.
-  import { api, conditionsFromURL, DEFAULT_RANGE, DIMS, flatFilters, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Condition, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type GoogleStatus, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type Operator, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Segment as SavedSegment, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
+  import { api, conditionsFromURL, DEFAULT_RANGE, DIMS, flatFilters, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Condition, type Detection, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type Goal, type GoalResult, type GoogleStatus, type Grant, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type Operator, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Segment as SavedSegment, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
   import { setAccentOverride } from '../lib/accent'
   import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
   import { pageIn, panel } from '../lib/motion'
@@ -495,6 +495,121 @@
     try {
       await api.deleteFunnel(id, fid)
       await loadFunnels()
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+
+  // Goals: saved conversions evaluated over the current range.
+  let goals = $state<Goal[]>([])
+  let goalResults = $state<Record<string, GoalResult>>({})
+  let goalForm = $state<{ name: string; type: 'event' | 'page'; value: string } | null>(null)
+  async function loadGoals() {
+    try {
+      goals = (await api.goals(id)).goals
+    } catch {
+      goals = []
+    }
+    await loadGoalResults()
+  }
+  async function loadGoalResults() {
+    if (!range || range === 'custom') return
+    try {
+      const r = await api.goalsEval(id, range)
+      const next: Record<string, GoalResult> = {}
+      for (const res of r.results) next[res.goal.id] = res
+      goalResults = next
+    } catch {
+      goalResults = {}
+    }
+  }
+  $effect(() => {
+    loadGoals()
+  })
+  $effect(() => {
+    range
+    customFrom
+    customTo
+    void loadGoalResults()
+  })
+  async function saveGoal() {
+    if (!goalForm || !goalForm.name.trim() || !goalForm.value.trim()) return
+    try {
+      const input = goalForm.type === 'event' ? { name: goalForm.name.trim(), type: 'event' as const, event_name: goalForm.value.trim() } : { name: goalForm.name.trim(), type: 'page' as const, path: goalForm.value.trim() }
+      await api.createGoal(id, input)
+      goalForm = null
+      error = ''
+      await loadGoals()
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+  async function removeGoal(gid: string) {
+    try {
+      await api.deleteGoal(id, gid)
+      await loadGoals()
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+
+  // Anomalies: yesterday/last hour vs the same slot in previous weeks.
+  let anomalies = $state<Detection[]>([])
+  async function loadAnomalies() {
+    try {
+      anomalies = (await api.anomalies(id, 'daily')).anomalies
+    } catch {
+      anomalies = []
+    }
+  }
+  $effect(() => {
+    loadAnomalies()
+  })
+
+  // Per-site grants + visitor badge (site Settings panel).
+  let grants = $state<Grant[]>([])
+  let grantUser = $state('')
+  let grantRole = $state<'read' | 'write' | 'admin'>('read')
+  let allUsers = $state<{ id: string; username: string }[]>([])
+  async function loadGrants() {
+    try {
+      grants = (await api.grants(id)).grants
+    } catch {
+      grants = []
+    }
+    try {
+      allUsers = (await api.users()).users
+    } catch {
+      allUsers = []
+    }
+  }
+  $effect(() => {
+    if (settingsOpen) void loadGrants()
+  })
+  async function saveGrant() {
+    if (!grantUser) return
+    try {
+      await api.setGrant(id, { user_id: grantUser, role: grantRole })
+      error = ''
+      await loadGrants()
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+  async function removeGrant(uid: string) {
+    try {
+      await api.deleteGrant(id, uid)
+      await loadGrants()
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+  const badgeURL = $derived(site ? `${location.origin}/badge/${site.domain}.svg?range=30d` : '')
+  const badgeMarkdown = $derived(site ? `[![visitors](${badgeURL})](${location.origin})` : '')
+  async function toggleBadge() {
+    if (!site) return
+    try {
+      site = await api.updateSite(id, { badge_enabled: !site.badge_enabled })
     } catch (e: any) {
       error = e.message
     }
@@ -1108,6 +1223,36 @@
       {:else}
         <div class="hint">No share links yet. Create one to publish a read-only dashboard.</div>
       {/if}
+      <div class="setting">
+        <div class="text"><div class="label">Visitor badge</div><div class="hint">A live SVG badge for READMEs and footers: <code>{badgeURL}</code></div></div>
+        <Button variant="secondary" size="sm" onclick={() => shareCopy.copy(badgeMarkdown, 'badge')}>{shareCopy.copied === 'badge' ? 'Copied' : 'Copy markdown'}</Button>
+        <Button variant="secondary" size="sm" onclick={toggleBadge}>{site?.badge_enabled ? 'Disable' : 'Enable'}</Button>
+      </div>
+      {#if site?.badge_enabled && badgeURL}
+        <div class="hint"><img src={badgeURL} alt="visitors" height="20" /></div>
+      {/if}
+      <div class="setting">
+        <div class="text"><div class="label">Site access</div><div class="hint">Direct per-user permissions for this site. They apply on top of team membership; global admins always have full access.</div></div>
+      </div>
+      {#each grants as g (g.user_id)}
+        <div class="tr share-row" role="row">
+          <span role="cell" class="mono">{g.username || g.user_id}</span>
+          <span role="cell" class="meta">{g.role}</span>
+          <span role="cell"><button type="button" class="plain" onclick={() => removeGrant(g.user_id)}>Remove</button></span>
+        </div>
+      {/each}
+      <div class="setting">
+        <select bind:value={grantUser} aria-label="Grant user">
+          <option value="">Pick a user…</option>
+          {#each allUsers as u (u.id)}<option value={u.id}>{u.username}</option>{/each}
+        </select>
+        <select bind:value={grantRole} aria-label="Grant role">
+          <option value="read">Can view</option>
+          <option value="write">Can edit</option>
+          <option value="admin">Site admin</option>
+        </select>
+        <Button variant="secondary" size="sm" disabled={!grantUser} onclick={saveGrant}>Grant</Button>
+      </div>
       {#if shareForm}
         <Modal title="New share link" subtitle="Anyone with the link can view this site's traffic. Settings stay private." onclose={() => (shareForm = false)}>
           <form
@@ -1634,6 +1779,50 @@
           </div>
         {:else}
           {#if !funnelForm}<p class="muted">Track a path like signup: pages then events, in order.</p>{/if}
+        {/each}
+      </div>
+
+      <div class="panel">
+        <div class="head"><h2 class="card-title">Goals</h2>{#if canWrite}<button type="button" class="plain" onclick={() => (goalForm = { name: '', type: 'event', value: '' })}>New goal</button>{/if}</div>
+        {#if goalForm}
+          <Modal title="New goal" subtitle="A conversion: a custom event or a page view. Shown for the selected range." onclose={() => (goalForm = null)}>
+            <div class="modal-form">
+              <Input bind:value={goalForm.name} placeholder="Goal name, e.g. Signup" aria-label="Goal name" />
+              <select bind:value={goalForm.type} aria-label="Goal type"><option value="event">Custom event</option><option value="page">Page view</option></select>
+              <Input bind:value={goalForm.value} placeholder={goalForm.type === 'event' ? 'signup' : '/pricing'} aria-label="Goal value" mono />
+              <div class="row-actions">
+                <Button size="sm" onclick={saveGoal}>Save</Button>
+                <Button variant="secondary" size="sm" onclick={() => (goalForm = null)}>Cancel</Button>
+              </div>
+            </div>
+          </Modal>
+        {/if}
+        {#each goals as g (g.id)}
+          {@const res = goalResults[g.id]}
+          <div class="funnel">
+            <div class="funnel-head"><b>{g.name}</b><span class="hint">{g.type === 'event' ? `event ${g.event_name}` : `page ${g.path}`}{g.enabled ? '' : ' · disabled'}</span><span class="spacer"></span>
+              {#if canWrite}<button type="button" class="plain" onclick={() => removeGoal(g.id)}>Delete</button>{/if}
+            </div>
+            {#if res}
+              <div class="hint">{fmtNum(res.conversions)} conversions · {fmtNum(res.visitors)} visitors · {(res.conversion_rate * 100).toFixed(2)}% of visitors{#if res.truncated} · cut at retention cap{/if}</div>
+            {:else if g.enabled}
+              <p class="muted">Evaluating…</p>
+            {/if}
+          </div>
+        {:else}
+          {#if !goalForm}<p class="muted">No goals yet. Add one to track a conversion like signup next to your traffic.</p>{/if}
+        {/each}
+      </div>
+
+      <div class="panel">
+        <div class="head"><h2 class="card-title">Anomalies</h2><span class="hint">Yesterday vs the same weekday over previous weeks</span></div>
+        {#each anomalies as a (a.metric + a.dim + a.dim_key + a.at)}
+          <div class="funnel-row">
+            <span class="funnel-step-label">{a.direction === 'down' ? '−' : '+'}{Math.abs(a.deviation_percent).toFixed(0)}% {a.metric}{a.dim_key ? ` · ${a.dim}=${a.dim_key}` : ''}</span>
+            <span class="muted">{fmtNum(Math.round(a.actual))} vs expected {fmtNum(Math.round(a.expected))} ({a.at})</span>
+          </div>
+        {:else}
+          <p class="muted">Nothing unusual yesterday. Anomaly alert rules (Slack, Telegram, webhook) fire from Settings → Notifications.</p>
         {/each}
       </div>
 

@@ -205,6 +205,7 @@ export interface Site {
   default_range: string
   /** Team owning the site; '' is visible to everyone signed in. */
   owner_team_id: string
+  badge_enabled: boolean
   has_favicon: boolean
   position: number
   created_at: string
@@ -453,15 +454,18 @@ export interface NotificationRule {
   url_hint: string
   target_hash: string
   chat_id: string
-  trigger: 'event' | 'traffic'
+  trigger: 'event' | 'traffic' | 'anomaly'
   event_name: string
   props: Record<string, string>
   window: 'hourly' | 'daily'
   metric: 'pageviews' | 'visitors'
-  mode: 'threshold' | 'spike'
+  mode: 'threshold' | 'spike' | 'anomaly_up' | 'anomaly_down' | 'anomaly_both'
   threshold: number
   spike_percent: number
   template: string
+  dim?: string
+  dim_key?: string
+  direction?: 'up' | 'down' | 'both'
   last_fired: string
   created_at: string
 }
@@ -473,23 +477,101 @@ export interface NotificationInput {
   url?: string
   token?: string
   chat_id?: string
-  trigger: 'event' | 'traffic'
+  trigger: 'event' | 'traffic' | 'anomaly'
   event_name?: string
   props?: Record<string, string>
   window?: 'hourly' | 'daily'
   metric?: 'pageviews' | 'visitors'
-  mode?: 'threshold' | 'spike'
+  mode?: 'threshold' | 'spike' | 'anomaly_up' | 'anomaly_down' | 'anomaly_both'
   threshold?: number
   spike_percent?: number
   template?: string
+  dim?: string
+  dim_key?: string
+  direction?: 'up' | 'down' | 'both'
 }
 
 export interface User {
   id: string
   username: string
+  email?: string
   role: string
   totp_enabled: boolean
+  disabled?: boolean
+  last_login_at?: string
   created_at: string
+}
+
+export interface Goal {
+  id: string
+  site_id: string
+  name: string
+  type: 'event' | 'page'
+  event_name: string
+  path: string
+  enabled: boolean
+  position: number
+  created_at: string
+  updated_at: string
+}
+
+export interface GoalResult {
+  goal: Goal
+  conversions: number
+  visitors: number
+  conversion_rate: number
+  truncated?: boolean
+}
+
+export interface Detection {
+  site_id: string
+  metric: string
+  dim: string
+  dim_key: string
+  period: string
+  actual: number
+  expected: number
+  median: number
+  deviation_percent: number
+  direction: string
+  samples: number
+  at: string
+}
+
+export interface Grant {
+  site_id: string
+  user_id: string
+  username?: string
+  role: 'read' | 'write' | 'admin'
+  created_at: string
+  created_by?: string
+}
+
+export interface PasskeyCredential {
+  id: string
+  credential_id: string
+  name: string
+  transports?: string[]
+  sign_count: number
+  created_at: string
+  last_used_at?: string
+}
+
+export interface SessionInfo {
+  id: string
+  user_id: string
+  kind: string
+  ip?: string
+  user_agent?: string
+  created_at: string
+  expires_at: string
+  current?: boolean
+}
+
+export interface AuthProviders {
+  auth_required: boolean
+  oidc: { enabled: boolean }
+  webauthn: { enabled: boolean }
 }
 
 export interface Team {
@@ -664,7 +746,18 @@ export const api = {
   totpDisable: (password: string) => request<{ enabled: boolean }>('POST', '/api/v1/auth/2fa/disable', { password }),
   users: () => request<{ users: User[] }>('GET', '/api/v1/users'),
   createUser: (input: { username: string; password: string; role?: string }) => request<User>('POST', '/api/v1/users', input),
-  updateUser: (id: string, patch: { role?: string; password?: string }) => request<User>('PATCH', `/api/v1/users/${id}`, patch),
+  updateUser: (id: string, patch: { role?: string; password?: string; disabled?: boolean; email?: string }) => request<User>('PATCH', `/api/v1/users/${id}`, patch),
+  providers: () => request<AuthProviders>('GET', '/api/v1/auth/providers'),
+  webauthnLoginBegin: (username?: string) => request<{ session_id: string; options: any }>('POST', '/api/v1/auth/webauthn/login/begin', { username }),
+  webauthnLoginFinish: (session_id: string, credential: any) => request<AuthState>('POST', '/api/v1/auth/webauthn/login/finish', { session_id, credential }),
+  webauthnRegisterBegin: () => request<{ session_id: string; options: any }>('POST', '/api/v1/auth/webauthn/register/begin'),
+  webauthnRegisterFinish: (session_id: string, name: string, credential: any) => request<PasskeyCredential>('POST', '/api/v1/auth/webauthn/register/finish', { session_id, name, credential }),
+  webauthnCredentials: () => request<{ credentials: PasskeyCredential[] }>('GET', '/api/v1/auth/webauthn/credentials'),
+  deleteWebauthnCredential: (id: string) => request<void>('DELETE', `/api/v1/auth/webauthn/credentials/${id}`),
+  mySessions: () => request<{ sessions: SessionInfo[] }>('GET', '/api/v1/auth/sessions'),
+  revokeSession: (id: string) => request<void>('DELETE', `/api/v1/auth/sessions/${id}`),
+  revokeAllSessions: () => request<void>('POST', '/api/v1/auth/sessions/revoke-all'),
+  permissions: () => request<{ username: string; role: string; permissions: string[]; site_grants?: { site_id: string; role: string }[] }>('GET', '/api/v1/permissions'),
   deleteUser: (id: string) => request<void>('DELETE', `/api/v1/users/${id}`),
   teams: () => request<{ teams: Team[] }>('GET', '/api/v1/teams'),
   createTeam: (name: string) => request<Team>('POST', '/api/v1/teams', { name }),
@@ -686,7 +779,7 @@ export const api = {
   sites: () => request<{ sites: Site[]; all: AllSites }>('GET', '/api/v1/sites'),
   site: (id: string) => request<Site>('GET', `/api/v1/sites/${id}`),
   createSite: (input: { name?: string; domain: string }) => request<Site>('POST', '/api/v1/sites', input),
-  updateSite: (id: string, patch: Partial<Pick<Site, 'name' | 'domain' | 'home_country' | 'accent' | 'default_range' | 'owner_team_id'>>) => request<Site>('PATCH', `/api/v1/sites/${id}`, patch),
+  updateSite: (id: string, patch: Partial<Pick<Site, 'name' | 'domain' | 'home_country' | 'accent' | 'default_range' | 'owner_team_id' | 'badge_enabled'>>) => request<Site>('PATCH', `/api/v1/sites/${id}`, patch),
   deleteSite: (id: string) => request<void>('DELETE', `/api/v1/sites/${id}`),
   reorderSites: (ids: string[]) => request<{ sites: Site[] }>('POST', '/api/v1/sites/reorder', { ids }),
   refreshFavicon: (id: string) => request<Site>('POST', `/api/v1/sites/${id}/refresh-favicon`),
@@ -779,6 +872,16 @@ export const api = {
   googleDisconnect: (id: string) => request<void>('DELETE', `/api/v1/sites/${id}/google`),
   googleSync: (id: string) => request<{ status: GoogleStatus; redirect_uri: string }>('POST', `/api/v1/sites/${id}/google/sync`),
   searchTerms: (id: string, range: Range) => request<{ range: Range; rows: SearchTerm[] }>('GET', `/api/v1/sites/${id}/search-terms?range=${range}&limit=500`),
+  goals: (id: string) => request<{ goals: Goal[] }>('GET', `/api/v1/sites/${id}/goals`),
+  goalsEval: (id: string, range: Range) => request<{ results: GoalResult[]; range: string }>('GET', `/api/v1/sites/${id}/goals?range=${range}`),
+  createGoal: (id: string, input: { name: string; type: 'event' | 'page'; event_name?: string; path?: string; enabled?: boolean }) => request<Goal>('POST', `/api/v1/sites/${id}/goals`, input),
+  updateGoal: (id: string, gid: string, patch: Partial<{ name: string; type: 'event' | 'page'; event_name: string; path: string; enabled: boolean; position: number }>) => request<Goal>('PUT', `/api/v1/sites/${id}/goals/${gid}`, patch),
+  deleteGoal: (id: string, gid: string) => request<void>('DELETE', `/api/v1/sites/${id}/goals/${gid}`),
+  anomalies: (id: string, window: 'daily' | 'hourly' = 'daily') => request<{ window: string; anomalies: Detection[] }>('GET', `/api/v1/sites/${id}/anomalies?window=${window}`),
+  grants: (id: string) => request<{ grants: Grant[] }>('GET', `/api/v1/sites/${id}/grants`),
+  setGrant: (id: string, input: { user_id: string; role: string }) => request<Grant>('POST', `/api/v1/sites/${id}/grants`, input),
+  deleteGrant: (id: string, uid: string) => request<void>('DELETE', `/api/v1/sites/${id}/grants/${uid}`),
+  audit: (params = '') => request<{ audit: { id: string; actor: string; action: string; target: string; site_id: string; created_at: string }[] }>('GET', `/api/v1/audit${params}`),
   mailReport: (id: string) => request<MailReport>('GET', `/api/v1/sites/${id}/mail-report`),
   updateMailReport: (id: string, patch: { schedule?: string; recipients?: string }) => request<MailReport>('PATCH', `/api/v1/sites/${id}/mail-report`, patch),
 }
