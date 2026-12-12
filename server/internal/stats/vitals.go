@@ -23,6 +23,10 @@ type VitalsReport struct {
 	FCP   VitalStats  `json:"fcp"`
 	TTFB  VitalStats  `json:"ttfb"`
 	Paths []PathVital `json:"paths"`
+	// Truncated reports that the window held more vitals hits than the
+	// sample cap, so percentiles describe the most recent cap-many hits
+	// rather than the whole window.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // PathVital is one path's LCP p75 and sample count.
@@ -38,16 +42,26 @@ const maxVitalRows = 20000
 // Vitals computes Web Vitals percentiles from raw vitals hits.
 func (s *Store) Vitals(ctx context.Context, siteID string, from, to time.Time) (VitalsReport, error) {
 	var out VitalsReport
+	// Newest first (the (site_id, ts) index serves this order): without
+	// ORDER BY the cap silently kept the oldest hits of a busy window
+	// and skewed every percentile. Fetch one extra row to report
+	// truncation instead of guessing.
 	rows, err := s.db.QueryContext(ctx, `SELECT path, lcp, inp, cls, fcp, ttfb FROM events
-		WHERE site_id = ? AND kind = 'vitals' AND ts >= ? AND ts < ? LIMIT ?`,
-		siteID, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), maxVitalRows)
+		WHERE site_id = ? AND kind = 'vitals' AND ts >= ? AND ts < ? ORDER BY ts DESC, id DESC LIMIT ?`,
+		siteID, from.Format("2006-01-02T15:04:05"), to.Format("2006-01-02T15:04:05"), maxVitalRows+1)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	var lcp, inp, cls, fcp, ttfb []float64
 	byPath := map[string][]float64{}
+	seen := 0
 	for rows.Next() {
+		seen++
+		if seen > maxVitalRows {
+			out.Truncated = true
+			break
+		}
 		var path string
 		var a, b, c, d, e *float64
 		if err := rows.Scan(&path, &a, &b, &c, &d, &e); err != nil {
