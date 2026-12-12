@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/philippdormann/umago/server/internal/database"
 	"io"
 	"log/slog"
@@ -1398,9 +1399,12 @@ type exportDayRow struct {
 	Visitors  int    `json:"visitors"`
 }
 
-// dailyExportRows returns daily rollups ordered by site, day, dim and key.
-// An empty siteID means every site (the global export).
-func dailyExportRows(ctx context.Context, db *database.DB, siteID string) ([]exportDayRow, error) {
+// streamDailyExport writes daily rollups ordered by site, day, dim and
+// key as a JSON array, row by row, so an export never materialises the
+// whole rollup table in memory. An empty siteID means every site (the
+// global export). A mid-stream database error leaves a truncated
+// document; it is logged loudly rather than hidden.
+func (s *Server) streamDailyExport(w http.ResponseWriter, ctx context.Context, siteID string) {
 	q := `SELECT site_id, day, dim, key, pageviews, visitors FROM daily_stats`
 	var args []any
 	if siteID != "" {
@@ -1408,23 +1412,53 @@ func dailyExportRows(ctx context.Context, db *database.DB, siteID string) ([]exp
 		args = append(args, siteID)
 	}
 	q += ` ORDER BY site_id, day, dim, key`
-	rows, err := db.QueryContext(ctx, q, args...)
+	rows, err := s.DB.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, err
+		s.Log.Error("export.daily_failed", "error", err.Error())
+		_, _ = w.Write([]byte("]}"))
+		return
 	}
 	defer rows.Close()
-	daily := []exportDayRow{}
+	first := true
 	for rows.Next() {
 		var d exportDayRow
 		if err := rows.Scan(&d.SiteID, &d.Day, &d.Dim, &d.Key, &d.Pageviews, &d.Visitors); err != nil {
-			return nil, err
+			s.Log.Error("export.daily_failed", "error", err.Error())
+			break
 		}
-		daily = append(daily, d)
+		b, err := json.Marshal(d)
+		if err != nil {
+			s.Log.Error("export.daily_failed", "error", err.Error())
+			break
+		}
+		if !first {
+			_, _ = w.Write([]byte(","))
+		}
+		first = false
+		_, _ = w.Write(b)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		s.Log.Error("export.daily_failed", "error", err.Error())
 	}
-	return daily, nil
+	_, _ = w.Write([]byte("]}"))
+}
+
+// writeExport streams one export document: sites JSON marshals small,
+// daily rows stream via streamDailyExport.
+func (s *Server) writeExport(w http.ResponseWriter, r *http.Request, fileSlug, siteKey string, siteValue any, siteID string) {
+	sitesJSON, err := json.Marshal(siteValue)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	now := s.Now().UTC()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+exportFileName(fileSlug, now)+`"`)
+	w.WriteHeader(http.StatusOK)
+	head, _ := json.Marshal(map[string]any{"version": Version, "exported_at": now.Format(time.RFC3339)})
+	_, _ = w.Write(head[:len(head)-1]) // drop the closing brace; fields follow
+	_, _ = fmt.Fprintf(w, ",%q:%s,\"daily_stats\":[", siteKey, sitesJSON)
+	s.streamDailyExport(w, r.Context(), siteID)
 }
 
 // exportFileName builds the download name for an export. slug is the site
@@ -1458,14 +1492,7 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	daily, err := dailyExportRows(r.Context(), s.DB, "")
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	now := s.Now().UTC()
-	w.Header().Set("Content-Disposition", `attachment; filename="`+exportFileName("", now)+`"`)
-	writeJSON(w, http.StatusOK, map[string]any{"version": Version, "exported_at": now.Format(time.RFC3339), "sites": list, "daily_stats": daily})
+	s.writeExport(w, r, "", "sites", list, "")
 }
 
 // exportSite downloads one site and its daily rollups. adminAuth has already
@@ -1481,14 +1508,7 @@ func (s *Server) exportSite(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	daily, err := dailyExportRows(r.Context(), s.DB, st.ID)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	now := s.Now().UTC()
-	w.Header().Set("Content-Disposition", `attachment; filename="`+exportFileName(st.Domain, now)+`"`)
-	writeJSON(w, http.StatusOK, map[string]any{"version": Version, "exported_at": now.Format(time.RFC3339), "site": st, "daily_stats": daily})
+	s.writeExport(w, r, st.Domain, "site", st, st.ID)
 }
 
 // rollupNow flushes the queue and rebuilds today's and yesterday's rollups
