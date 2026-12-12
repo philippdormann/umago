@@ -1,9 +1,9 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/philippdormann/umago/server/internal/users"
@@ -62,11 +62,14 @@ func TestSharePasswordAndSegmentLock(t *testing.T) {
 	if unlock.Code != http.StatusNoContent || unlock.Header().Get("Set-Cookie") == "" {
 		t.Fatalf("unlock: %d %s", unlock.Code, unlock.Body)
 	}
-	full, err := s.Users.ShareBySlug(context.Background(), sh.Slug)
-	if err != nil {
-		t.Fatal(err)
+	// The cookie issued by the unlock response carries the raw token;
+	// only its hash is stored server-side.
+	setCookie := unlock.Header().Get("Set-Cookie")
+	pair, _, _ := strings.Cut(setCookie, ";")
+	if pair == "" {
+		t.Fatal("unlock did not set a cookie")
 	}
-	cookie := map[string]string{"Cookie": "umago_share_" + sh.Slug + "=" + full.Token()}
+	cookie := map[string]string{"Cookie": pair}
 	if rr := do(t, h, http.MethodGet, path, nil, cookie); rr.Code != http.StatusOK {
 		t.Fatalf("unlocked share: %d %s", rr.Code, rr.Body)
 	}

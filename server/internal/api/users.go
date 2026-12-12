@@ -7,6 +7,7 @@ import (
 
 	"github.com/philippdormann/umago/server/internal/annotations"
 	"github.com/philippdormann/umago/server/internal/auth"
+	"github.com/philippdormann/umago/server/internal/ids"
 	"github.com/philippdormann/umago/server/internal/stats"
 	"github.com/philippdormann/umago/server/internal/users"
 )
@@ -417,13 +418,13 @@ func shareUnlocked(r *http.Request, sh users.Share) bool {
 		return true
 	}
 	c, err := r.Cookie(shareCookieName(sh.Slug))
-	return err == nil && c.Value != "" && auth.Equal(c.Value, sh.Token())
+	return err == nil && c.Value != "" && auth.Equal(ids.Hash(c.Value), sh.Token())
 }
 
-func setShareCookie(w http.ResponseWriter, r *http.Request, sh users.Share) {
+func setShareCookie(w http.ResponseWriter, r *http.Request, slug, raw string) {
 	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{
-		Name: shareCookieName(sh.Slug), Value: sh.Token(), Path: "/",
+		Name: shareCookieName(slug), Value: raw, Path: "/",
 		MaxAge: 30 * 24 * 60 * 60, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -519,7 +520,12 @@ func (s *Server) unlockShare(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid_password", "That password is not correct.")
 		return
 	}
-	setShareCookie(w, r, sh)
+	raw, err := s.Users.RotateUnlockToken(r.Context(), sh.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	setShareCookie(w, r, sh.Slug, raw)
 	w.WriteHeader(http.StatusNoContent)
 }
 

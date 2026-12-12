@@ -70,8 +70,9 @@ func scanShare(row interface{ Scan(...any) error }, sh *Share) error {
 	return nil
 }
 
-// Token is the value stored in the unlock cookie. It is rotated whenever the
-// password changes or is removed.
+// Token is the stored unlock-token hash (never the cookie value itself).
+// The raw token exists only in the browser cookie minted at unlock time;
+// it is rotated on every unlock and whenever the password changes.
 func (sh Share) Token() string { return sh.unlockToken }
 
 // CheckPassword verifies a share password against its bcrypt hash.
@@ -144,9 +145,26 @@ func (sh *Share) setPassword(password string) error {
 	if err != nil {
 		return err
 	}
-	sh.passwordHash, sh.unlockToken = string(hash), ids.Random(24)
+	// Only the hash is stored; the raw token is minted per unlock (see
+	// RotateUnlockToken) so a database dump holds no usable cookie.
+	sh.passwordHash, sh.unlockToken = string(hash), ids.Hash(ids.Random(24))
 	sh.PasswordProtected = true
 	return nil
+}
+
+// RotateUnlockToken mints a fresh unlock token for a share, stores only
+// its hash, and returns the raw value for the caller's cookie. Called
+// after a successful password check at unlock time.
+func (s *Store) RotateUnlockToken(ctx context.Context, id string) (string, error) {
+	raw := ids.Random(24)
+	res, err := s.db.ExecContext(ctx, `UPDATE shares SET unlock_token = ? WHERE id = ?`, ids.Hash(raw), id)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return "", ErrNotFound
+	}
+	return raw, nil
 }
 
 // ShareBySlug resolves a public slug.
