@@ -19,6 +19,7 @@ import (
 
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/secret"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -76,10 +77,71 @@ type Member struct {
 }
 
 // Store persists users and teams.
-type Store struct{ db *database.DB }
+type Store struct {
+	db *database.DB
+	// box seals TOTP secrets at rest when configured. Without a key the
+	// previous plaintext storage is kept (reads still open sealed values
+	// only when a box is present), so existing deployments do not lose
+	// 2FA by upgrading before setting UMAGO_ENCRYPTION_KEY.
+	box *secret.Box
+}
 
 // New returns a Store.
 func New(db *database.DB) *Store { return &Store{db: db} }
+
+// SetBox wires the at-rest encryption box for TOTP secrets.
+func (s *Store) SetBox(box *secret.Box) { s.box = box }
+
+// totpSecret reads and unseals a user's stored TOTP secret. Legacy
+// plaintext rows return as-is via secret.Open's fallback.
+func (s *Store) totpSecret(ctx context.Context, userID string) (string, error) {
+	var stored string
+	if err := s.db.QueryRowContext(ctx, `SELECT totp_secret FROM users WHERE id = ?`, userID).Scan(&stored); err != nil {
+		return "", err
+	}
+	if stored == "" {
+		return "", nil
+	}
+	return s.box.Open(stored)
+}
+
+// SealAllTOTPSecrets encrypts any plaintext TOTP secrets left from
+// before an encryption key was configured. Idempotent.
+func (s *Store) SealAllTOTPSecrets(ctx context.Context) error {
+	if s.box == nil {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, totp_secret FROM users WHERE totp_secret != ''`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type row struct{ id, stored string }
+	var pending []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.stored); err != nil {
+			return err
+		}
+		if !secret.Encrypted(r.stored) {
+			pending = append(pending, r)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	for _, r := range pending {
+		sealed, err := s.box.Seal(r.stored)
+		if err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE users SET totp_secret = ? WHERE id = ?`, sealed, r.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func validRole(r string) bool { return r == RoleAdmin || r == RoleMember || r == RoleViewer }
 func validTeamRole(r string) bool {
@@ -541,7 +603,11 @@ func (s *Store) TOTPSetup(ctx context.Context, userID, username string) (secret,
 	if err != nil {
 		return "", "", "", err
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE users SET totp_secret = ? WHERE id = ?`, key.Secret(), userID); err != nil {
+	stored, err := s.box.Seal(key.Secret())
+	if err != nil {
+		return "", "", "", err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE users SET totp_secret = ? WHERE id = ?`, stored, userID); err != nil {
 		return "", "", "", err
 	}
 	img, err := key.Image(256, 256)
@@ -558,11 +624,11 @@ func (s *Store) TOTPSetup(ctx context.Context, userID, username string) (secret,
 
 // TOTPConfirm enables 2FA after a valid code, minting backup codes.
 func (s *Store) TOTPConfirm(ctx context.Context, userID, code string) ([]string, error) {
-	var secret string
-	if err := s.db.QueryRowContext(ctx, `SELECT totp_secret FROM users WHERE id = ?`, userID).Scan(&secret); err != nil || secret == "" {
+	secretVal, err := s.totpSecret(ctx, userID)
+	if err != nil || secretVal == "" {
 		return nil, fmt.Errorf("%w: no 2FA setup in progress", ErrInvalid)
 	}
-	if !totp.Validate(code, secret) {
+	if !totp.Validate(code, secretVal) {
 		return nil, fmt.Errorf("%w: wrong code", ErrInvalid)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -583,9 +649,15 @@ func (s *Store) TOTPConfirm(ctx context.Context, userID, code string) ([]string,
 			return nil, err
 		}
 		code := hex.EncodeToString(b[:])
-		sum := sha256.Sum256([]byte(code))
+		// Backup codes carry only 40 bits, so a bare SHA-256 would be
+		// offline-brute-forceable from a database dump; bcrypt makes
+		// that cost prohibitive. Legacy SHA-256 rows still verify below.
+		hash, err := bcrypt.GenerateFromPassword([]byte(code), bcrypt.DefaultCost)
+		if err != nil {
+			return nil, err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO backup_codes (id, user_id, code_hash, created_at) VALUES (?,?,?,?)`,
-			ids.New("bcp"), userID, hex.EncodeToString(sum[:]), ids.Now()); err != nil {
+			ids.New("bcp"), userID, string(hash), ids.Now()); err != nil {
 			return nil, err
 		}
 		codes = append(codes, code)
@@ -615,30 +687,43 @@ func (s *Store) TOTPVerify(ctx context.Context, userID, code string) bool {
 	if code == "" {
 		return false
 	}
-	var secret string
-	var enabled int
-	if err := s.db.QueryRowContext(ctx, `SELECT totp_secret, totp_enabled FROM users WHERE id = ?`, userID).Scan(&secret, &enabled); err != nil || enabled != 1 {
+	secretVal, err := s.totpSecret(ctx, userID)
+	if err != nil {
 		return false
 	}
-	if secret != "" && totp.Validate(code, secret) {
+	var enabled int
+	if err := s.db.QueryRowContext(ctx, `SELECT totp_enabled FROM users WHERE id = ?`, userID).Scan(&enabled); err != nil || enabled != 1 {
+		return false
+	}
+	if secretVal != "" && totp.Validate(code, secretVal) {
 		return true
 	}
 	sum := sha256.Sum256([]byte(code))
-	// Backup codes compare per-row in Go to stay constant-time; the per-user
-	// table is tiny (10 rows).
+	target := hex.EncodeToString(sum[:])
+	// Backup codes compare per-row in Go; the per-user table is tiny
+	// (10 rows), so a bcrypt compare per row on this rare path is fine.
+	// Rows minted before bcrypt hashing hold a bare SHA-256 hex digest.
 	rows, err := s.db.QueryContext(ctx, `SELECT id, code_hash FROM backup_codes WHERE user_id = ? AND used = 0`, userID)
 	if err != nil {
 		return false
 	}
 	defer rows.Close()
-	target := hex.EncodeToString(sum[:])
 	matched := ""
 	for rows.Next() {
 		var rid, hash string
 		if err := rows.Scan(&rid, &hash); err != nil {
 			continue
 		}
-		if matched == "" && subtle.ConstantTimeCompare([]byte(hash), []byte(target)) == 1 {
+		if matched != "" {
+			continue
+		}
+		if strings.HasPrefix(hash, "$2") {
+			if bcrypt.CompareHashAndPassword([]byte(hash), []byte(code)) == nil {
+				matched = rid
+			}
+			continue
+		}
+		if subtle.ConstantTimeCompare([]byte(hash), []byte(target)) == 1 {
 			matched = rid
 		}
 	}

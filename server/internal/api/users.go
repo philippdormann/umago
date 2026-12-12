@@ -120,6 +120,14 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			s.Log.Error("user.sessions_revoke_failed", "user_id", uid, "error", err.Error())
 		}
 	}
+	// An admin resetting another user's password is the compromised-
+	// account response: their MCP tokens must not survive it either
+	// (changing your own password keeps your own tokens).
+	if passwordChanged && me.userID != uid && s.Tokens != nil {
+		if err := s.Tokens.DeleteAllForUser(r.Context(), uid); err != nil {
+			s.Log.Error("user.tokens_revoke_failed", "user_id", uid, "error", err.Error())
+		}
+	}
 	u, err := s.Users.Get(r.Context(), uid)
 	if err != nil {
 		s.fail(w, err)

@@ -107,6 +107,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("UMAGO_ENCRYPTION_KEY: %w", err)
 	}
+	accounts.SetBox(box)
+	if box != nil {
+		if err := accounts.SealAllTOTPSecrets(ctx); err != nil {
+			return fmt.Errorf("encrypt stored TOTP secrets: %w", err)
+		}
+	}
 	notificationStore := notifications.New(db, box)
 	notificationStore.AllowPrivateTargets = cfg.NotificationsAllowPrivateTargets
 	notificationStore.RequireEncryption = true

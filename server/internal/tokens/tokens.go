@@ -118,6 +118,14 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+// DeleteAllForUser revokes every token owned by userID. Used when an
+// admin resets a user's password: the reset is the incident-response
+// action for a compromised account, and minted tokens must not survive it.
+func (s *Store) DeleteAllForUser(ctx context.Context, userID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE user_id = ?`, userID)
+	return err
+}
+
 // DeleteForUser revokes a token only when userID owns it; a token owned by
 // someone else reads as not found rather than leaking its existence.
 func (s *Store) DeleteForUser(ctx context.Context, id, userID string) error {
