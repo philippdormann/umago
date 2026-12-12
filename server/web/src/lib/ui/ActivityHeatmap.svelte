@@ -1,10 +1,15 @@
 <script lang="ts">
   // Weekday x hour activity from the hourly rollups. Hours are UTC so the
-  // buckets line up with the rest of the dashboard's daily rollups.
+  // buckets line up with the rest of the dashboard's daily rollups. Rows
+  // are displayed starting at the effective first day of the week (the
+  // user's own preference, else the system default); cells keep their
+  // canonical Sunday-first weekday numbers from the API.
   import type { Activity, ActivityCell } from '../api'
   import { fmtNum } from '../format'
+  import { weekdayOrder } from '../weekday'
 
-  let { activity }: { activity: Activity } = $props()
+  let { activity, firstWeekday = 0 }: { activity: Activity; firstWeekday?: number } = $props()
+  const dayOrder = $derived(weekdayOrder(firstWeekday))
 
   const max = $derived(Math.max(1, ...activity.cells.map((c) => c.visitors)))
   const hasData = $derived(activity.total_visitors > 0 || activity.total_pageviews > 0)
@@ -42,8 +47,8 @@
         {#each hours as h}
           <span class="hour-label" style="grid-column: {h + 2}">{String(h).padStart(2, '0')}</span>
         {/each}
-        {#each activity.days as day, w (day)}
-          <span class="day-label">{day}</span>
+        {#each dayOrder as w (w)}
+          <span class="day-label">{activity.days[w]}</span>
           {#each activity.cells.slice(w * 24, w * 24 + 24) as cell (cell.hour)}
             <button
               type="button"

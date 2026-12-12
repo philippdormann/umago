@@ -291,9 +291,16 @@ export interface AuthState {
   auth_required: boolean
   authenticated: boolean
   username?: string
+  user_id?: string
   role?: string
   requires_2fa?: boolean
   challenge?: string
+  /** Effective first day of the week (0 = Sunday): the user's own pref when set, else the system default. */
+  first_weekday?: number
+  /** System-wide default first day of the week (0 = Sunday). */
+  first_weekday_system?: number
+  /** The signed-in user's own override, or null when following the system default. */
+  first_weekday_user?: number | null
 }
 
 export interface Status {
@@ -317,6 +324,8 @@ export interface GeneralSettings {
   retention_days: number
   retention_from_env: boolean
   rollup_retention_days: number
+  /** System-wide first day of the week (0 = Sunday); users may override it in My profile. */
+  first_weekday: number
 }
 
 export interface Token {
@@ -565,6 +574,8 @@ export interface User {
   disabled?: boolean
   last_login_at?: string
   created_at: string
+  /** Own first day of the week (0 = Sunday); absent = follow the system default. */
+  first_weekday?: number
 }
 
 export interface Goal {
@@ -807,6 +818,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   me: () => request<AuthState>('GET', '/api/v1/auth/me'),
+  /** Set the signed-in user's own first day of the week (0-6), or null to follow the system default. */
+  updateMe: (patch: { first_weekday: number | null }) => request<AuthState>('PATCH', '/api/v1/auth/me', patch),
   login: (username: string, password: string) => request<AuthState>('POST', '/api/v1/auth/login', { username, password }),
   logout: () => request<void>('POST', '/api/v1/auth/logout'),
   verify2FA: (token: string, code: string) => request<AuthState>('POST', '/api/v1/auth/2fa/verify', { token, code }),
@@ -915,7 +928,7 @@ export const api = {
   deleteNotification: (id: string, rid: string) => request<void>('DELETE', `/api/v1/sites/${id}/notifications/${rid}`),
   testNotification: (id: string, rid: string) => request<{ queued: boolean }>('POST', `/api/v1/sites/${id}/notifications/${rid}/test`),
   status: () => request<Status>('GET', '/api/v1/status'),
-  theme: () => request<{ accent: string; title: string; script_name: string }>('GET', '/api/v1/theme'),
+  theme: () => request<{ accent: string; title: string; script_name: string; first_weekday: number }>('GET', '/api/v1/theme'),
   settings: () => request<GeneralSettings>('GET', '/api/v1/settings'),
   updateSettings: (patch: Partial<Omit<GeneralSettings, 'retention_from_env'>>) => request<GeneralSettings>('PATCH', '/api/v1/settings', patch),
   tokens: () => request<{ tokens: Token[]; env_token_set: boolean }>('GET', '/api/v1/tokens'),

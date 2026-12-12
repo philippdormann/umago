@@ -4,6 +4,7 @@
   import { setAccentOverride } from '../lib/accent'
   import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtChange, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
   import { link } from '../lib/router.svelte'
+  import { clampFirstWeekday } from '../lib/weekday'
   import { pageIn, panel } from '../lib/motion'
   import Icon from '../lib/ui/Icon.svelte'
   import Segment from '../lib/ui/Segment.svelte'
@@ -137,9 +138,18 @@
   const embedCopy = createCopyFeedback()
   let pageVisible = $state(typeof document === 'undefined' ? true : !document.hidden)
   let meRole = $state('')
+  // Effective first day of the week (own preference, else the system
+  // default): orders the Activity heatmap rows.
+  let firstWeekday = $state(0)
   const canWrite = $derived(meRole !== 'viewer')
   $effect(() => {
-    api.me().then((m) => (meRole = m.role ?? '')).catch(() => {})
+    api
+      .me()
+      .then((m) => {
+        meRole = m.role ?? ''
+        firstWeekday = clampFirstWeekday(m.first_weekday)
+      })
+      .catch(() => {})
   })
   // Public share links: read-only dashboard URLs for one site.
   let shares = $state<Share[]>([])
@@ -1643,7 +1653,7 @@
             <button type="button" class="plain" aria-expanded={activityOpen} onclick={() => (activityOpen = !activityOpen)}>{activityOpen ? 'Collapse' : 'Expand'}</button>
           </div>
           {#if activityOpen}
-            <div transition:panel><ActivityHeatmap {activity} /></div>
+            <div transition:panel><ActivityHeatmap {activity} {firstWeekday} /></div>
           {:else}
             <p class="activity-summary">
               Busiest: {activity.peak_weekday ?? '—'} {String(activity.peak_hour).padStart(2, '0')}:00 UTC · {fmtNum(activity.peak_visitors)} visitors. {fmtNum(activity.total_visitors)} visitors in the window.
