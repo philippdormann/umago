@@ -382,8 +382,11 @@ func splitCSV(v string) []string {
 	return out
 }
 
+// env returns key's value, or def when unset or empty. The compose files
+// pass every optional variable through with an empty default (`${VAR:-}`),
+// so set-but-empty must behave like unset, matching envBool below.
 func env(key, def string) string {
-	if v, ok := os.LookupEnv(key); ok {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
 		return v
 	}
 	return def

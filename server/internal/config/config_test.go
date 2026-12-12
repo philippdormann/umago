@@ -213,6 +213,33 @@ func TestFailClosed(t *testing.T) {
 	}
 }
 
+// The compose files inject every optional variable as set-but-empty
+// (`${VAR:-}`); Load must treat those as unset and keep the defaults.
+func TestLoadEmptyEnvKeepsDefaults(t *testing.T) {
+	clearUmagoEnv(t)
+	for _, k := range []string{
+		"UMAGO_OIDC_DEFAULT_ROLE", "UMAGO_OIDC_GROUP_CLAIM",
+		"UMAGO_WEBAUTHN_RP_NAME", "UMAGO_LOG_LEVEL", "UMAGO_DATABASE_PATH",
+	} {
+		t.Setenv(k, "")
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("set-but-empty env should load: %v", err)
+	}
+	if cfg.OIDCDefaultRole != "viewer" || cfg.OIDCGroupClaim != "groups" ||
+		cfg.WebAuthnRPName != "Umago" || cfg.LogLevel != "info" ||
+		cfg.DatabasePath != "/data/umago.db" {
+		t.Fatalf("defaults lost: role=%q claim=%q rpName=%q logLevel=%q dbPath=%q",
+			cfg.OIDCDefaultRole, cfg.OIDCGroupClaim, cfg.WebAuthnRPName, cfg.LogLevel, cfg.DatabasePath)
+	}
+
+	t.Setenv("UMAGO_OIDC_DEFAULT_ROLE", "superuser")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "UMAGO_OIDC_DEFAULT_ROLE") {
+		t.Fatalf("invalid role err = %v, want UMAGO_OIDC_DEFAULT_ROLE error", err)
+	}
+}
+
 func TestEnvBool(t *testing.T) {
 	t.Setenv("UMAGO_TEST_BOOL", "")
 	if b, err := envBool("UMAGO_TEST_BOOL", true); err != nil || !b {
