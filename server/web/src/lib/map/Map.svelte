@@ -4,6 +4,12 @@
   import { onMount, setContext } from 'svelte'
   import * as MapLibreGL from 'maplibre-gl'
   import 'maplibre-gl/dist/maplibre-gl.css'
+  import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
+
+  // MapLibre's default worker URL assumes the unbundled layout (the worker
+  // sitting next to the main chunk); Vite only emits the worker file when it
+  // is imported, so point MapLibre at the emitted asset explicitly.
+  MapLibreGL.setWorkerUrl(workerUrl)
 
   const blankStyle: MapLibreGL.StyleSpecification = {
     version: 8,
