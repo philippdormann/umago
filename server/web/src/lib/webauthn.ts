@@ -55,3 +55,26 @@ export function credentialJSON(cred: PublicKeyCredential): any {
 }
 
 export const supportsWebAuthn = () => typeof window !== 'undefined' && !!window.PublicKeyCredential && !!navigator.credentials
+
+/**
+ * Actionable message for a failed ceremony. Extension authenticators such
+ * as Bitwarden collapse most refusals (vault locked, verification declined)
+ * into NotAllowedError and origin problems surface as SecurityError, so a
+ * plain "cancelled" misleads; name the likely cause instead.
+ */
+export function webauthnErrorMessage(e: any, verb = 'Passkey setup'): string {
+  switch (e?.name) {
+    case 'NotAllowedError':
+      return `${verb} was cancelled or refused by the authenticator. With Bitwarden, unlock the vault and allow its user-verification prompt (biometrics or PIN), then try again.`
+    case 'InvalidStateError':
+      return 'This authenticator already has a passkey for Umago. Use a different authenticator, or delete the existing passkey in Settings first.'
+    case 'NotSupportedError':
+      return 'No usable passkey authenticator was found. Browser-extension authenticators such as Bitwarden need an HTTPS origin (http://localhost also works) with passkeys enabled in the extension.'
+    case 'SecurityError':
+      return 'Passkeys need an HTTPS origin (http://localhost also works). Check the address you opened Umago at and the UMAGO_BASE_URL / UMAGO_WEBAUTHN_RP_ID settings.'
+    case 'AbortError':
+      return 'The passkey request timed out or was aborted. Try again.'
+    default:
+      return e?.message ?? `${verb} failed.`
+  }
+}

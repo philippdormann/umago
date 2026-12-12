@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { b64ToBuffer, bufferToB64, creationOptions, requestOptions } from './webauthn'
+import { b64ToBuffer, bufferToB64, creationOptions, requestOptions, webauthnErrorMessage } from './webauthn'
 
 describe('webauthn helpers', () => {
   test('base64url round-trip', () => {
@@ -22,6 +22,16 @@ describe('webauthn helpers', () => {
     expect(new Uint8Array(opts.challenge as ArrayBuffer)).toEqual(new Uint8Array([9, 9]))
     expect(new Uint8Array(opts.user.id as ArrayBuffer)).toEqual(new Uint8Array([7]))
     expect(new Uint8Array(opts.excludeCredentials![0].id as ArrayBuffer)).toEqual(new Uint8Array([3]))
+  })
+
+  test('error messages name the likely cause per DOMException', () => {
+    expect(webauthnErrorMessage({ name: 'NotAllowedError' })).toContain('Bitwarden')
+    expect(webauthnErrorMessage({ name: 'SecurityError' })).toContain('HTTPS')
+    expect(webauthnErrorMessage({ name: 'NotSupportedError' })).toContain('HTTPS')
+    expect(webauthnErrorMessage({ name: 'InvalidStateError' })).toContain('already has a passkey')
+    expect(webauthnErrorMessage({ name: 'AbortError' })).toContain('timed out')
+    expect(webauthnErrorMessage(new Error('boom'))).toBe('boom')
+    expect(webauthnErrorMessage({ name: 'NotAllowedError' }, 'Passkey sign-in')).toContain('Passkey sign-in was cancelled')
   })
 
   test('request options convert allow list', () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type AuthProviders } from '../lib/api'
-  import { credentialJSON, requestOptions, supportsWebAuthn } from '../lib/webauthn'
+  import { credentialJSON, requestOptions, supportsWebAuthn, webauthnErrorMessage } from '../lib/webauthn'
   import Input from '../lib/ui/Input.svelte'
   import Button from '../lib/ui/Button.svelte'
 
@@ -52,7 +52,7 @@
       await api.webauthnLoginFinish(session_id, credentialJSON(cred))
       onsuccess()
     } catch (e: any) {
-      error = e?.name === 'NotAllowedError' ? 'Passkey sign-in was cancelled.' : (e.message ?? 'Passkey sign-in failed.')
+      error = webauthnErrorMessage(e, 'Passkey sign-in')
     } finally {
       busy = false
     }
