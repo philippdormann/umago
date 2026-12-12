@@ -178,3 +178,114 @@ func TestSettingsAdminOnlyAndTokenOwnership(t *testing.T) {
 		t.Fatalf("admin revoke legacy token: %d %s", rr.Code, rr.Body)
 	}
 }
+
+// The first day of the week is a system-wide setting (0 = Sunday, the
+// historical default) that any signed-in user can override for their own
+// account; null clears the override and follows the system again.
+func TestFirstWeekdaySystemAndUser(t *testing.T) {
+	s := newPlatformServer(t)
+	h := s.Handler()
+	admin := func(method, path string, body any) *httptestRecorder {
+		return doAs(t, h, method, path, body, "root", "root-password")
+	}
+	for _, tc := range []struct{ username, role string }{{"mem", "member"}, {"vue", "viewer"}} {
+		if rr := admin("POST", "/api/v1/users", map[string]any{"username": tc.username, "password": tc.username + "-password", "role": tc.role}); rr.Code != 201 {
+			t.Fatalf("create %s: %d %s", tc.username, rr.Code, rr.Body)
+		}
+	}
+	member := func(method, path string, body any) *httptestRecorder {
+		return doAs(t, h, method, path, body, "mem", "mem-password")
+	}
+	viewer := func(method, path string, body any) *httptestRecorder {
+		return doAs(t, h, method, path, body, "vue", "vue-password")
+	}
+
+	prefs := func(rr *httptestRecorder) (effective, system int, own *int) {
+		t.Helper()
+		var out struct {
+			FirstWeekday       int  `json:"first_weekday"`
+			FirstWeekdaySystem int  `json:"first_weekday_system"`
+			FirstWeekdayUser   *int `json:"first_weekday_user"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+			t.Fatalf("prefs: %v (%s)", err, rr.Body)
+		}
+		return out.FirstWeekday, out.FirstWeekdaySystem, out.FirstWeekdayUser
+	}
+
+	// Default stays Sunday-first, publicly visible via the theme.
+	if rr := do(t, h, "GET", "/api/v1/theme", nil, nil); rr.Code != 200 || !strings.Contains(rr.Body.String(), `"first_weekday":0`) {
+		t.Fatalf("theme default: %d %s", rr.Code, rr.Body)
+	}
+	if rr := member("GET", "/api/v1/auth/me", nil); rr.Code != 200 {
+		t.Fatalf("member me: %d %s", rr.Code, rr.Body)
+	} else if eff, sys, own := prefs(rr); eff != 0 || sys != 0 || own != nil {
+		t.Fatalf("member inherits Sunday: eff=%d sys=%d own=%v", eff, sys, own)
+	}
+
+	// Admins set the system default to Monday; non-admins cannot.
+	if rr := member("PATCH", "/api/v1/settings", map[string]any{"first_weekday": 1}); rr.Code != 403 {
+		t.Fatalf("member system write: %d", rr.Code)
+	}
+	if rr := admin("PATCH", "/api/v1/settings", map[string]any{"first_weekday": 1}); rr.Code != 200 || !strings.Contains(rr.Body.String(), `"first_weekday":1`) {
+		t.Fatalf("admin system write: %d %s", rr.Code, rr.Body)
+	}
+	if rr := admin("PATCH", "/api/v1/settings", map[string]any{"first_weekday": 7}); rr.Code != 422 {
+		t.Fatalf("weekday 7: %d", rr.Code)
+	}
+	if rr := admin("PATCH", "/api/v1/settings", map[string]any{"first_weekday": -1}); rr.Code != 422 {
+		t.Fatalf("weekday -1: %d", rr.Code)
+	}
+	if rr := do(t, h, "GET", "/api/v1/theme", nil, nil); !strings.Contains(rr.Body.String(), `"first_weekday":1`) {
+		t.Fatalf("theme after system write: %s", rr.Body)
+	}
+	// Inheriting users follow the new system default.
+	if rr := member("GET", "/api/v1/auth/me", nil); rr.Code != 200 {
+		t.Fatalf("member me after system: %d", rr.Code)
+	} else if eff, sys, own := prefs(rr); eff != 1 || sys != 1 || own != nil {
+		t.Fatalf("member follows system Monday: eff=%d sys=%d own=%v", eff, sys, own)
+	}
+
+	// A viewer pins their own Saturday start; the system value is untouched.
+	if rr := viewer("PATCH", "/api/v1/auth/me", map[string]any{"first_weekday": 6}); rr.Code != 200 {
+		t.Fatalf("viewer own write: %d %s", rr.Code, rr.Body)
+	} else if eff, sys, own := prefs(rr); eff != 6 || sys != 1 || own == nil || *own != 6 {
+		t.Fatalf("viewer override: eff=%d sys=%d own=%v", eff, sys, own)
+	}
+	if rr := admin("GET", "/api/v1/settings", nil); !strings.Contains(rr.Body.String(), `"first_weekday":1`) {
+		t.Fatalf("system unchanged by user write: %s", rr.Body)
+	}
+
+	// MCP tokens are read-only: they cannot change preferences either.
+	if rr := member("POST", "/api/v1/tokens", map[string]any{"name": "pref-agent"}); rr.Code != 201 {
+		t.Fatalf("mint member token: %d %s", rr.Code, rr.Body)
+	} else {
+		var minted struct {
+			Secret string `json:"secret"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &minted)
+		bearer := map[string]string{"Authorization": "Bearer " + minted.Secret}
+		if rr := do(t, h, "PATCH", "/api/v1/auth/me", map[string]any{"first_weekday": 2}, bearer); rr.Code != 403 {
+			t.Fatalf("MCP token pref write: %d %s", rr.Code, rr.Body)
+		}
+	}
+
+	// Absent and out-of-range values are refused for the personal pref too.
+	if rr := member("PATCH", "/api/v1/auth/me", map[string]any{}); rr.Code != 422 {
+		t.Fatalf("absent weekday: %d %s", rr.Code, rr.Body)
+	}
+	if rr := member("PATCH", "/api/v1/auth/me", map[string]any{"first_weekday": 9}); rr.Code != 422 {
+		t.Fatalf("weekday 9: %d", rr.Code)
+	}
+	// Anonymous callers are refused.
+	if rr := do(t, h, "PATCH", "/api/v1/auth/me", map[string]any{"first_weekday": 1}, nil); rr.Code != 401 {
+		t.Fatalf("anonymous pref write: %d", rr.Code)
+	}
+
+	// Clearing with null drops back to the system default.
+	if rr := viewer("PATCH", "/api/v1/auth/me", map[string]any{"first_weekday": nil}); rr.Code != 200 {
+		t.Fatalf("viewer clear: %d %s", rr.Code, rr.Body)
+	} else if eff, _, own := prefs(rr); eff != 1 || own != nil {
+		t.Fatalf("viewer cleared: eff=%d own=%v", eff, own)
+	}
+}

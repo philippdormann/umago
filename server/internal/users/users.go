@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -53,6 +54,10 @@ type User struct {
 	Disabled    bool   `json:"disabled,omitempty"`
 	LastLoginAt string `json:"last_login_at,omitempty"`
 	CreatedAt   string `json:"created_at"`
+	// FirstWeekday is the user's own first day of the week (0 = Sunday,
+	// 6 = Saturday). Nil means the account inherits the system-wide
+	// default (settings.KeyFirstWeekday).
+	FirstWeekday *int `json:"first_weekday,omitempty"`
 }
 
 // Team groups sites and members.
@@ -142,15 +147,41 @@ func (s *Store) Create(ctx context.Context, username, password, role string) (Us
 	return u, nil
 }
 
-const userCols = `id, username, role, totp_enabled, created_at, email, disabled, last_login_at`
+const userCols = `id, username, role, totp_enabled, created_at, email, disabled, last_login_at, first_weekday`
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
 	var totp, disabled int
-	err := row.Scan(&u.ID, &u.Username, &u.Role, &totp, &u.CreatedAt, &u.Email, &disabled, &u.LastLoginAt)
+	var firstWeekday sql.NullInt64
+	err := row.Scan(&u.ID, &u.Username, &u.Role, &totp, &u.CreatedAt, &u.Email, &disabled, &u.LastLoginAt, &firstWeekday)
 	u.TOTPEnabled = totp == 1
 	u.Disabled = disabled != 0
+	if firstWeekday.Valid {
+		v := int(firstWeekday.Int64)
+		u.FirstWeekday = &v
+	}
 	return u, err
+}
+
+// SetFirstWeekday sets (or, with nil, clears) a user's own first day of
+// the week. Clearing makes the account follow the system-wide default
+// again. Valid values are 0 (Sunday) through 6 (Saturday).
+func (s *Store) SetFirstWeekday(ctx context.Context, id string, weekday *int) error {
+	var v any
+	if weekday != nil {
+		if *weekday < 0 || *weekday > 6 {
+			return fmt.Errorf("%w: first_weekday must be between 0 (Sunday) and 6 (Saturday)", ErrInvalid)
+		}
+		v = *weekday
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET first_weekday = ? WHERE id = ?`, v, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // Get returns one user.

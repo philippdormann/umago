@@ -44,7 +44,7 @@
         "tags": ["public"],
         "summary": "Public theme",
         "security": [],
-        "responses": { "200": { "description": "accent, title and canonical script_name (first UMAGO_SCRIPT_NAMES entry)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Theme" } } } } }
+        "responses": { "200": { "description": "accent, title, canonical script_name (first UMAGO_SCRIPT_NAMES entry) and the system-wide first_weekday (0 = Sunday)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Theme" } } } } }
       }
     },
     "/api/v1/collect": {
@@ -90,8 +90,17 @@
       "get": {
         "tags": ["auth"],
         "summary": "Current auth state",
+        "description": "Includes the effective first_weekday (0 = Sunday), the system-wide default and the user's own override (null = follow the system).",
         "security": [],
         "responses": { "200": { "description": "auth state", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthState" } } } } }
+      },
+      "patch": {
+        "tags": ["auth"],
+        "summary": "Update my preferences",
+        "description": "Sets the signed-in user's own first day of the week: {first_weekday: 0-6}, or null to follow the system default again. Any signed-in user (including viewers) may change their own preference; MCP tokens and credentials without a user account are refused.",
+        "security": [],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["first_weekday"], "properties": { "first_weekday": { "type": ["integer", "null"], "minimum": 0, "maximum": 6, "description": "0 = Sunday .. 6 = Saturday, or null to follow the system default" } } } } } },
+        "responses": { "200": { "description": "updated auth state", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthState" } } } }, "422": { "description": "invalid first_weekday", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } } }
       }
     },
     "/api/v1/auth/login": {
@@ -1485,8 +1494,8 @@
       } },
       "Error": { "type": "object", "required": ["error", "message"], "properties": { "error": { "type": "string", "example": "not_found" }, "message": { "type": "string" } } },
       "Health": { "type": "object", "properties": { "status": { "type": "string" }, "version": { "type": "string" }, "queued_drops": { "type": "string" }, "database": { "type": "string" } } },
-      "Theme": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "script_name": { "type": "string", "description": "Canonical snippet path: first entry of UMAGO_SCRIPT_NAMES" } } },
-      "AuthState": { "type": "object", "properties": { "auth_required": { "type": "boolean" }, "authenticated": { "type": "boolean" }, "username": { "type": "string" }, "role": { "type": "string" }, "requires_2fa": { "type": "boolean" }, "challenge": { "type": "string" } } },
+      "Theme": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "script_name": { "type": "string", "description": "Canonical snippet path: first entry of UMAGO_SCRIPT_NAMES" }, "first_weekday": { "type": "integer", "minimum": 0, "maximum": 6, "description": "System-wide first day of the week, 0 = Sunday" } } },
+      "AuthState": { "type": "object", "properties": { "auth_required": { "type": "boolean" }, "authenticated": { "type": "boolean" }, "username": { "type": "string" }, "user_id": { "type": "string" }, "role": { "type": "string" }, "requires_2fa": { "type": "boolean" }, "challenge": { "type": "string" }, "first_weekday": { "type": "integer", "minimum": 0, "maximum": 6, "description": "Effective first day of the week (0 = Sunday): the user's own preference when set, else the system default" }, "first_weekday_system": { "type": "integer", "minimum": 0, "maximum": 6, "description": "System-wide default first day of the week (0 = Sunday)" }, "first_weekday_user": { "type": ["integer", "null"], "minimum": 0, "maximum": 6, "description": "The signed-in user's own override (0 = Sunday), or null when following the system default" } } },
       "CollectBody": {
         "type": "object",
         "required": ["s", "u"],
@@ -1661,8 +1670,8 @@
       "Funnel": { "type": "object", "properties": { "id": { "type": "string" }, "site_id": { "type": "string" }, "name": { "type": "string" }, "steps": { "type": "array", "items": { "$ref": "#/components/schemas/FunnelStep" } }, "created_at": { "type": "string" }, "updated_at": { "type": "string" } } },
       "JourneyReport": { "type": "object", "properties": { "steps": { "type": "integer" }, "visits": { "type": "integer" }, "paths": { "type": "array", "items": { "type": "object", "properties": { "pages": { "type": "array", "items": { "type": "string" } }, "visits": { "type": "integer" }, "rate": { "type": "number" } } } }, "step_pages": { "type": "array", "items": { "type": "array", "items": { "type": "object", "properties": { "page": { "type": "string" }, "visits": { "type": "integer" } } } } }, "transitions": { "type": "array", "items": { "type": "object", "properties": { "step": { "type": "integer" }, "from": { "type": "string" }, "to": { "type": "string" }, "visits": { "type": "integer" } } } }, "truncated": { "type": "boolean" } } },
       "GeoIPConfig": { "type": "object", "properties": { "mode": { "type": "string" }, "mode_from_env": { "type": "boolean" }, "source": { "type": "string" }, "source_from_env": { "type": "boolean" }, "has_maxmind_key": { "type": "boolean" }, "key_from_env": { "type": "boolean" }, "edition": { "type": "string" }, "build_date": { "type": "string" }, "size_bytes": { "type": "integer" }, "has_data": { "type": "boolean" }, "sync_error": { "type": "string" }, "synced_at": { "type": "string" }, "file_path": { "type": "string" } } },
-      "GeneralSettings": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "mcp_enabled": { "type": "boolean" }, "retention_days": { "type": "integer" }, "retention_from_env": { "type": "boolean" }, "rollup_retention_days": { "type": "integer" } } },
-      "GeneralSettingsPatch": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "mcp_enabled": { "type": "boolean" }, "retention_days": { "type": "integer", "minimum": 2, "maximum": 90 }, "rollup_retention_days": { "type": "integer", "minimum": 30, "maximum": 3650 } } },
+      "GeneralSettings": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "mcp_enabled": { "type": "boolean" }, "retention_days": { "type": "integer" }, "retention_from_env": { "type": "boolean" }, "rollup_retention_days": { "type": "integer" }, "first_weekday": { "type": "integer", "minimum": 0, "maximum": 6, "description": "System-wide first day of the week (0 = Sunday); users may override it in My profile" } } },
+      "GeneralSettingsPatch": { "type": "object", "properties": { "accent": { "type": "string" }, "title": { "type": "string" }, "mcp_enabled": { "type": "boolean" }, "retention_days": { "type": "integer", "minimum": 2, "maximum": 90 }, "rollup_retention_days": { "type": "integer", "minimum": 30, "maximum": 3650 }, "first_weekday": { "type": "integer", "minimum": 0, "maximum": 6, "description": "System-wide first day of the week (0 = Sunday)" } } },
       "ImportJob": {
         "type": "object",
         "properties": {

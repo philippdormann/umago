@@ -52,7 +52,15 @@ const (
 	KeyMCPEnabled          = "mcp_enabled"           // "true" turns /mcp on; unset = off
 	KeyRetentionDays       = "retention_days"        // raw event retention; env overrides
 	KeyRollupRetentionDays = "rollup_retention_days" // hourly/daily/visit rollup retention
+	KeyFirstWeekday        = "first_weekday"         // 0-6, 0 = Sunday; system default week start
 )
+
+// DefaultFirstWeekday keeps the historical Sunday-first layout when nothing
+// is saved. Users may override it per account (see users.User.FirstWeekday).
+const DefaultFirstWeekday = 0
+
+// ValidFirstWeekday reports whether v is a weekday number (0 = Sunday).
+func ValidFirstWeekday(v int) bool { return v >= 0 && v <= 6 }
 
 // DefaultRollupRetentionDays keeps a year of rollups when nothing is saved:
 // well past the longest dashboard range, while still bounding growth.
@@ -66,6 +74,9 @@ type General struct {
 	RetentionDays       int    `json:"retention_days"`
 	RetentionFromEnv    bool   `json:"retention_from_env"`
 	RollupRetentionDays int    `json:"rollup_retention_days"`
+	// FirstWeekday is the system-wide first day of the week (0 = Sunday).
+	// A user's own preference, when set, wins over this default.
+	FirstWeekday int `json:"first_weekday"`
 }
 
 // Patch is a partial update to General.
@@ -75,6 +86,7 @@ type Patch struct {
 	MCPEnabled          *bool   `json:"mcp_enabled"`
 	RetentionDays       *int    `json:"retention_days"`
 	RollupRetentionDays *int    `json:"rollup_retention_days"`
+	FirstWeekday        *int    `json:"first_weekday"`
 }
 
 // ErrInvalid wraps validation failures.
@@ -86,8 +98,8 @@ const DefaultAccent = "#7C83E8"
 // General reads the settings-page values. defRetention is the configured
 // default; fromEnv says the environment pins it.
 func (s *Store) General(ctx context.Context, defRetention int, fromEnv bool) (General, error) {
-	g := General{Accent: DefaultAccent, Title: "Umago", RetentionDays: defRetention, RetentionFromEnv: fromEnv, RollupRetentionDays: DefaultRollupRetentionDays}
-	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings WHERE key IN (?,?,?,?,?)`, KeyAccent, KeyTitle, KeyMCPEnabled, KeyRetentionDays, KeyRollupRetentionDays)
+	g := General{Accent: DefaultAccent, Title: "Umago", RetentionDays: defRetention, RetentionFromEnv: fromEnv, RollupRetentionDays: DefaultRollupRetentionDays, FirstWeekday: DefaultFirstWeekday}
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings WHERE key IN (?,?,?,?,?,?)`, KeyAccent, KeyTitle, KeyMCPEnabled, KeyRetentionDays, KeyRollupRetentionDays, KeyFirstWeekday)
 	if err != nil {
 		return g, err
 	}
@@ -117,6 +129,10 @@ func (s *Store) General(ctx context.Context, defRetention int, fromEnv bool) (Ge
 		case KeyRollupRetentionDays:
 			if n, err := strconv.Atoi(v); err == nil && n >= 30 {
 				g.RollupRetentionDays = n
+			}
+		case KeyFirstWeekday:
+			if n, err := strconv.Atoi(v); err == nil && ValidFirstWeekday(n) {
+				g.FirstWeekday = n
 			}
 		}
 	}
@@ -169,6 +185,14 @@ func (s *Store) Apply(ctx context.Context, p Patch, defRetention int, fromEnv bo
 			return General{}, fmt.Errorf("%w: rollup_retention_days must be between 30 and 3650", ErrInvalid)
 		}
 		if err := s.Set(ctx, KeyRollupRetentionDays, strconv.Itoa(*p.RollupRetentionDays)); err != nil {
+			return General{}, err
+		}
+	}
+	if p.FirstWeekday != nil {
+		if !ValidFirstWeekday(*p.FirstWeekday) {
+			return General{}, fmt.Errorf("%w: first_weekday must be between 0 (Sunday) and 6 (Saturday)", ErrInvalid)
+		}
+		if err := s.Set(ctx, KeyFirstWeekday, strconv.Itoa(*p.FirstWeekday)); err != nil {
 			return General{}, err
 		}
 	}

@@ -254,6 +254,9 @@ func (s *Server) Handler() http.Handler {
 
 	// Admin session.
 	mux.HandleFunc("GET /api/v1/auth/me", s.authMe)
+	// Not adminAuth: viewers (read-only) may still set their own display
+	// preference; updateMe checks identity itself.
+	mux.HandleFunc("PATCH /api/v1/auth/me", s.updateMe)
 	mux.HandleFunc("POST /api/v1/auth/login", s.authLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.authLogout)
 	mux.HandleFunc("POST /api/v1/auth/2fa/verify", s.verify2FA)
@@ -785,12 +788,87 @@ func redactIP(remote string) string {
 
 // ---- auth ----
 
+// weekdayPrefs resolves the effective first day of the week for a user:
+// their own preference when set, otherwise the system-wide default.
+func (s *Server) weekdayPrefs(ctx context.Context, userID string) (system int, own *int, effective int) {
+	system = settings.DefaultFirstWeekday
+	if s.Settings != nil {
+		if g, err := s.Settings.General(ctx, s.RetentionDays, s.RetentionFromEnv); err == nil {
+			system = g.FirstWeekday
+		}
+	}
+	effective = system
+	if userID != "" && s.Users != nil {
+		if u, err := s.Users.Get(ctx, userID); err == nil && u.FirstWeekday != nil && settings.ValidFirstWeekday(*u.FirstWeekday) {
+			v := *u.FirstWeekday
+			own = &v
+			effective = v
+		}
+	}
+	return system, own, effective
+}
+
+func (s *Server) authState(w http.ResponseWriter, r *http.Request, sess auth.Session, authenticated bool) {
+	system, own, effective := s.weekdayPrefs(r.Context(), sess.UserID)
+	var ownVal any
+	if own != nil {
+		ownVal = *own
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"auth_required": s.Admin.Enabled(), "authenticated": authenticated,
+		"username": sess.Username, "role": sess.Role, "user_id": sess.UserID,
+		// Effective first day of the week (0 = Sunday), the system-wide
+		// default, and the user's own override (null = follow the system).
+		"first_weekday": effective, "first_weekday_system": system, "first_weekday_user": ownVal,
+	})
+}
+
 func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.Admin.RequestIdentity(r)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"auth_required": s.Admin.Enabled(), "authenticated": ok,
-		"username": sess.Username, "role": sess.Role, "user_id": sess.UserID,
-	})
+	s.authState(w, r, sess, ok)
+}
+
+// updateMe saves the signed-in user's own preferences. Currently that is
+// only first_weekday: send 0-6 to pin a day, or null to follow the
+// system-wide default again. Responds with the updated auth state.
+func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.identify(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "login_required", "sign in to Umago")
+		return
+	}
+	if id.mcpToken {
+		writeError(w, http.StatusForbidden, "forbidden", "an MCP token cannot change preferences")
+		return
+	}
+	if id.userID == "" {
+		writeError(w, http.StatusForbidden, "forbidden", "sign in as a user to set a personal first day of the week; the system-wide default lives in System settings")
+		return
+	}
+	var in struct {
+		FirstWeekday json.RawMessage `json:"first_weekday"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.FirstWeekday == nil {
+		writeError(w, http.StatusUnprocessableEntity, "invalid", "first_weekday is required: send 0-6, or null to follow the system default")
+		return
+	}
+	var own *int
+	if string(in.FirstWeekday) != "null" {
+		var v int
+		if err := json.Unmarshal(in.FirstWeekday, &v); err != nil || !settings.ValidFirstWeekday(v) {
+			writeError(w, http.StatusUnprocessableEntity, "invalid", "first_weekday must be 0 (Sunday) through 6 (Saturday), or null to follow the system default")
+			return
+		}
+		own = &v
+	}
+	if err := s.Users.SetFirstWeekday(r.Context(), id.userID, own); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.authState(w, r, auth.Session{UserID: id.userID, Username: id.username, Role: id.role}, true)
 }
 
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
@@ -1137,7 +1215,9 @@ func (s *Server) theme(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")
-	writeJSON(w, http.StatusOK, map[string]string{"accent": g.Accent, "title": g.Title, "script_name": s.scriptNames()[0]})
+	// first_weekday is the system-wide default (0 = Sunday); signed-in
+	// users with their own preference get the effective value via /auth/me.
+	writeJSON(w, http.StatusOK, map[string]any{"accent": g.Accent, "title": g.Title, "script_name": s.scriptNames()[0], "first_weekday": g.FirstWeekday})
 }
 
 // getSettings/updateSettings are the system settings: global admins only
