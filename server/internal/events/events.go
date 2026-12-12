@@ -183,16 +183,30 @@ func (w *Writer) Start(ctx context.Context) {
 		batch := make([]Event, 0, flushAtCount)
 		t := time.NewTicker(flushEvery)
 		defer t.Stop()
+		attempts := 0
 		flush := func() error {
 			if len(batch) == 0 {
 				return nil
 			}
 			err := w.write(batch)
 			if err != nil {
-				w.log.Error("events.write_failed", "count", len(batch), "error", err.Error())
+				// Clients were already answered 202 and will never
+				// resend, so a failed batch is retained and retried
+				// on the next tick instead of being silently dropped.
+				// After repeated failures it is counted as dropped.
+				attempts++
+				w.log.Error("events.write_failed", "count", len(batch), "attempt", attempts, "error", err.Error())
+				if attempts >= 10 {
+					w.log.Error("events.batch_dropped", "count", len(batch), "error", err.Error())
+					w.dropped.Add(int64(len(batch)))
+					batch = batch[:0]
+					attempts = 0
+				}
+				return err
 			}
 			batch = batch[:0]
-			return err
+			attempts = 0
+			return nil
 		}
 		for {
 			select {
@@ -217,7 +231,11 @@ func (w *Writer) Start(ctx context.Context) {
 							flush()
 						}
 					default:
-						flush()
+						for i := 0; i < 3; i++ {
+							if flush() == nil {
+								break
+							}
+						}
 						return
 					}
 				}
