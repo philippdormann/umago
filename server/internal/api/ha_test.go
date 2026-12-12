@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/auth"
 	"github.com/philippdormann/umago/server/internal/ids"
 	"github.com/philippdormann/umago/server/internal/notifications"
 	"github.com/philippdormann/umago/server/internal/users"
@@ -155,7 +156,7 @@ func TestGrantsAndAudit(t *testing.T) {
 		t.Fatalf("assign team: %d %s", rr.Code, rr.Body.String())
 	}
 
-	tok, ok := s.Admin.Login(ctx, member.Username, "member-password-1")
+	tok, ok := s.Admin.Login(ctx, member.Username, "member-password-1", auth.RequestMeta{})
 	if !ok {
 		t.Fatal("member login failed")
 	}

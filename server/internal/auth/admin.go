@@ -24,6 +24,22 @@ const SessionTTL = 30 * 24 * time.Hour
 // pendingTTL is how long a 2FA challenge stays valid.
 const pendingTTL = 5 * time.Minute
 
+// RequestMeta records where a session was created (client IP and user
+// agent) so the sessions UI can name the device. The IP is resolved by
+// the caller (the API layer knows whether proxy headers are trusted).
+type RequestMeta struct {
+	IP        string
+	UserAgent string
+}
+
+// MetaFromRequest builds RequestMeta for a login request.
+func MetaFromRequest(r *http.Request, ip string) RequestMeta {
+	if r == nil {
+		return RequestMeta{IP: ip}
+	}
+	return RequestMeta{IP: ip, UserAgent: r.UserAgent()}
+}
+
 // Session is who a request acts as.
 type Session struct {
 	UserID   string
@@ -142,25 +158,25 @@ func (a *Admin) checkUser(ctx context.Context, username, password string) (users
 
 // Login creates a session and returns its raw token. With accounts wired,
 // users who enrolled in 2FA are refused here and must use StartLogin.
-func (a *Admin) Login(ctx context.Context, username, password string) (string, bool) {
+func (a *Admin) Login(ctx context.Context, username, password string, meta RequestMeta) (string, bool) {
 	if a.users != nil {
 		u, h, ok := a.checkUser(ctx, username, password)
 		if !ok || u.TOTPEnabled {
 			return "", false
 		}
-		return a.newSession(ctx, u.ID, h, u.Username, u.Role, false, "password"), true
+		return a.newSession(ctx, u.ID, h, u.Username, u.Role, false, "password", meta), true
 	}
 	if !a.Check(username, password) {
 		return "", false
 	}
-	return a.newSession(ctx, "", a.password, a.username, users.RoleAdmin, true, "password"), true
+	return a.newSession(ctx, "", a.password, a.username, users.RoleAdmin, true, "password", meta), true
 }
 
 // StartLogin verifies credentials. It returns a session token directly, or
 // a pending challenge when the account uses 2FA.
-func (a *Admin) StartLogin(ctx context.Context, username, password string) (tok string, need2FA bool, ok bool) {
+func (a *Admin) StartLogin(ctx context.Context, username, password string, meta RequestMeta) (tok string, need2FA bool, ok bool) {
 	if a.users == nil {
-		tok, ok := a.Login(ctx, username, password)
+		tok, ok := a.Login(ctx, username, password, meta)
 		return tok, false, ok
 	}
 	u, h, ok := a.checkUser(ctx, username, password)
@@ -168,7 +184,7 @@ func (a *Admin) StartLogin(ctx context.Context, username, password string) (tok 
 		return "", false, false
 	}
 	if !u.TOTPEnabled {
-		return a.newSession(ctx, u.ID, h, u.Username, u.Role, false, "password"), false, true
+		return a.newSession(ctx, u.ID, h, u.Username, u.Role, false, "password", meta), false, true
 	}
 	p := "umago_2fa_" + ids.Random(20)
 	exp := a.now().Add(pendingTTL)
@@ -184,7 +200,7 @@ func (a *Admin) StartLogin(ctx context.Context, username, password string) (tok 
 }
 
 // FinishLogin redeems a 2FA challenge with a TOTP or backup code.
-func (a *Admin) FinishLogin(ctx context.Context, pending, code string) (string, bool) {
+func (a *Admin) FinishLogin(ctx context.Context, pending, code string, meta RequestMeta) (string, bool) {
 	var p pendingLogin
 	found := false
 	if a.store != nil {
@@ -217,17 +233,17 @@ func (a *Admin) FinishLogin(ctx context.Context, pending, code string) (string, 
 		return "", false
 	}
 	a.limiter.Reset(key)
-	return a.newSession(ctx, u.ID, p.pwHash, u.Username, u.Role, false, "password"), true
+	return a.newSession(ctx, u.ID, p.pwHash, u.Username, u.Role, false, "password", meta), true
 }
 
-func (a *Admin) newSession(ctx context.Context, userID, pwHash, username, role string, envAdmin bool, kind string) string {
+func (a *Admin) newSession(ctx context.Context, userID, pwHash, username, role string, envAdmin bool, kind string, meta RequestMeta) string {
 	tok := "umago_sess_" + ids.Random(20)
 	exp := a.now().Add(SessionTTL)
 	a.mu.Lock()
 	a.sessions[Hash(tok)] = cachedSession{exp: exp, userID: userID, username: username, role: role, envAdmin: envAdmin}
 	a.mu.Unlock()
 	if a.store != nil {
-		_ = a.store.SaveWithMeta(ctx, Hash(tok), pwHash, exp, userID, kind, "", "")
+		_ = a.store.SaveWithMeta(ctx, Hash(tok), pwHash, exp, userID, kind, meta.IP, meta.UserAgent)
 	}
 	if userID != "" && a.users != nil {
 		_ = a.users.TouchLogin(ctx, userID)
@@ -236,8 +252,9 @@ func (a *Admin) newSession(ctx context.Context, userID, pwHash, username, role s
 }
 
 // NewSessionForUser mints a session for an already-authenticated user
-// (OIDC or passkey login). kind records how they authenticated.
-func (a *Admin) NewSessionForUser(ctx context.Context, userID, kind string) (string, bool) {
+// (OIDC or passkey login). kind records how they authenticated; meta
+// records where the login happened, for the sessions UI.
+func (a *Admin) NewSessionForUser(ctx context.Context, userID, kind string, meta RequestMeta) (string, bool) {
 	if a.users == nil || userID == "" {
 		return "", false
 	}
@@ -249,48 +266,17 @@ func (a *Admin) NewSessionForUser(ctx context.Context, userID, kind string) (str
 	if err != nil {
 		return "", false
 	}
-	return a.newSession(ctx, u.ID, h, u.Username, u.Role, false, kind), true
+	return a.newSession(ctx, u.ID, h, u.Username, u.Role, false, kind, meta), true
 }
 
-// NewSessionForUserRequest is NewSessionForUser with request metadata.
-func (a *Admin) NewSessionForUserRequest(ctx context.Context, r *http.Request, userID, kind string) (string, bool) {
-	if a.users == nil || userID == "" {
-		return "", false
-	}
-	u, err := a.users.Get(ctx, userID)
-	if err != nil || u.Disabled {
-		return "", false
-	}
-	h, err := a.users.PassHash(ctx, userID)
-	if err != nil {
-		return "", false
-	}
-	tok := "umago_sess_" + ids.Random(20)
-	exp := a.now().Add(SessionTTL)
-	a.mu.Lock()
-	a.sessions[Hash(tok)] = cachedSession{exp: exp, userID: u.ID, username: u.Username, role: u.Role}
-	a.mu.Unlock()
-	ip := ""
-	if r != nil {
-		ip = r.RemoteAddr
-		ua := r.UserAgent()
-		if a.store != nil {
-			_ = a.store.SaveWithMeta(ctx, Hash(tok), h, exp, u.ID, kind, ip, ua)
-		}
-	} else if a.store != nil {
-		_ = a.store.SaveWithMeta(ctx, Hash(tok), h, exp, u.ID, kind, "", "")
-	}
-	_ = a.users.TouchLogin(ctx, u.ID)
-	return tok, true
-}
-
-// SessionsForUser lists a user's stored sessions; current is the caller's
-// own token hash ("" when unknown).
-func (a *Admin) SessionsForUser(ctx context.Context, userID, currentHash string) ([]SessionInfo, error) {
+// SessionsForUser lists a user's stored sessions; currentHash is the
+// caller's own token hash ("" when unknown) and currentMeta describes
+// the caller's current session when it was stored without one.
+func (a *Admin) SessionsForUser(ctx context.Context, userID, currentHash string, currentMeta RequestMeta) ([]SessionInfo, error) {
 	if a.store == nil {
 		return []SessionInfo{}, nil
 	}
-	return a.store.ListForUser(ctx, userID, currentHash)
+	return a.store.ListForUser(ctx, userID, currentHash, currentMeta)
 }
 
 // RevokeUserSessions drops every session for userID across this replica's

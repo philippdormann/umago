@@ -4,9 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/philippdormann/umago/server/internal/database"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/database"
+	"github.com/philippdormann/umago/server/internal/enrich"
 	"github.com/philippdormann/umago/server/internal/ids"
 )
 
@@ -67,20 +68,48 @@ func (s *SessionStore) SaveWithMeta(ctx context.Context, tokenHash, passwordHash
 }
 
 // SessionInfo is one stored session for the management UI (never carries
-// the token or the password hash).
+// the token or the password hash). Browser/OS/Device are parsed from the
+// user agent with the same rules as visitor analytics; they stay empty
+// when the agent is unknown (e.g. sessions stored before agents were
+// recorded, other than the caller's own, which the listing request
+// describes).
 type SessionInfo struct {
 	TokenHash string `json:"id"`
 	UserID    string `json:"user_id"`
 	Kind      string `json:"kind"`
 	IP        string `json:"ip,omitempty"`
 	UserAgent string `json:"user_agent,omitempty"`
+	Browser   string `json:"browser,omitempty"`
+	OS        string `json:"os,omitempty"`
+	Device    string `json:"device,omitempty"`
 	CreatedAt string `json:"created_at"`
 	ExpiresAt string `json:"expires_at"`
 	Current   bool   `json:"current,omitempty"`
 }
 
-// ListForUser returns a user's live sessions, newest first.
-func (s *SessionStore) ListForUser(ctx context.Context, userID string, currentHash string) ([]SessionInfo, error) {
+// describe fills Browser/OS/Device from the stored user agent.
+func (si *SessionInfo) describe() {
+	if si.UserAgent == "" {
+		return
+	}
+	ua := enrich.ParseUA(si.UserAgent, 0)
+	if ua.Browser == "Other" && ua.OS == "Other" {
+		return
+	}
+	if ua.Browser != "Other" {
+		si.Browser = ua.Browser
+	}
+	if ua.OS != "Other" {
+		si.OS = ua.OS
+	}
+	si.Device = ua.Device
+}
+
+// ListForUser returns a user's live sessions, newest first. A current
+// session stored without a user agent or IP (before login recorded them)
+// is described from current, the meta of the request listing it: that
+// request comes from the same browser the session was created in.
+func (s *SessionStore) ListForUser(ctx context.Context, userID string, currentHash string, current RequestMeta) ([]SessionInfo, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT token_hash, user_id, kind, ip, user_agent, created_at, expires_at FROM sessions
 		WHERE user_id = ? AND expires_at >= ? ORDER BY created_at DESC`, userID, ids.Now())
 	if err != nil {
@@ -94,6 +123,13 @@ func (s *SessionStore) ListForUser(ctx context.Context, userID string, currentHa
 			return nil, err
 		}
 		si.Current = currentHash != "" && si.TokenHash == currentHash
+		if si.Current && si.UserAgent == "" && current.UserAgent != "" {
+			si.UserAgent = current.UserAgent
+			if si.IP == "" {
+				si.IP = current.IP
+			}
+		}
+		si.describe()
 		out = append(out, si)
 	}
 	return out, rows.Err()
