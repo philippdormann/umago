@@ -12,16 +12,19 @@
 
   let nav = $state<HTMLElement | null>(null)
   let els = $state<Record<string, HTMLElement>>({})
-  let bar = $state({ left: 0, width: 0, ready: false })
+  let bar = $state({ left: 0, top: 0, width: 0, ready: false })
 
   $effect(() => {
     const el = els[String(value)]
     if (!el || !nav) return
-    const measure = () => (bar = { left: el.offsetLeft, width: el.offsetWidth, ready: true })
+    // Tabs may wrap to a second row, so the underline follows the active
+    // tab's own row; observing the container catches the re-wrap on resize.
+    const measure = () => (bar = { left: el.offsetLeft, top: el.offsetTop + el.offsetHeight, width: el.offsetWidth, ready: true })
     measure()
     document.fonts?.ready.then(measure)
     const ro = new ResizeObserver(measure)
     ro.observe(el)
+    ro.observe(nav)
     return () => ro.disconnect()
   })
 
@@ -49,11 +52,14 @@
   {#each options as o (o.value)}
     <button type="button" role="tab" class:active={o.value === value} aria-selected={o.value === value} tabindex={o.value === value ? 0 : -1} disabled={disabled} bind:this={els[String(o.value)]} onclick={() => !disabled && onchange(o.value)}>{o.label}</button>
   {/each}
-  <span class="bar" class:ready={bar.ready} aria-hidden="true" style="left: {bar.left}px; width: {bar.width}px"></span>
+  <span class="bar" class:ready={bar.ready} aria-hidden="true" style="left: {bar.left}px; top: {bar.top}px; width: {bar.width}px"></span>
 </div>
 
 <style>
-  .seg { display: flex; align-items: center; position: relative; }
+  /* flex-shrink stays on the buttons off (see below) and the row may wrap:
+     a tab bar that does not fit lays out on a second line instead of
+     squeezing its labels into each other. */
+  .seg { display: flex; align-items: center; flex-wrap: wrap; position: relative; }
   button {
     font: var(--up-type-ui);
     background: none;
@@ -62,6 +68,7 @@
     cursor: pointer;
     color: var(--up-text-inactive);
     white-space: nowrap;
+    flex-shrink: 0;
   }
   button:hover { color: var(--up-ink); }
   button.active { color: var(--up-ink); }
@@ -72,12 +79,11 @@
   .seg.disabled .bar { background: var(--up-text-inactive); }
   .bar {
     position: absolute;
-    bottom: 0;
     height: 1.5px;
     background: var(--up-accent);
     pointer-events: none;
     opacity: 0;
-    transition: left 200ms cubic-bezier(0.2, 0, 0, 1), width 200ms cubic-bezier(0.2, 0, 0, 1), opacity 120ms ease-out;
+    transition: left 200ms cubic-bezier(0.2, 0, 0, 1), top 200ms cubic-bezier(0.2, 0, 0, 1), width 200ms cubic-bezier(0.2, 0, 0, 1), opacity 120ms ease-out;
   }
   .bar.ready { opacity: 1; }
   @media (prefers-reduced-motion: reduce) {

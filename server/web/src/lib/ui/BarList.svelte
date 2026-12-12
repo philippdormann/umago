@@ -108,10 +108,11 @@
 <style>
   .card { border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-card); padding: 20px 20px 14px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
   .card.bare { border: none; padding: 0; gap: 0; }
-  .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
-  .head > :global(:last-child) { min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .head > :global(:last-child::-webkit-scrollbar) { display: none; }
-  .title-wrap { display: flex; align-items: center; gap: 8px; }
+  /* Wrap instead of squeezing: cards with many tabs (Sources, Paid ads) drop
+     the tab row to its own line rather than clipping or overlapping it. */
+  .head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+  .head > :global(.seg) { margin-left: auto; min-width: 0; }
+  .title-wrap { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .title { font: var(--up-type-setting); font-weight: 700; }
   .expand { display: inline-flex; background: none; border: none; padding: 2px; cursor: pointer; color: var(--up-text-faint); border-radius: 4px; }
   .expand:hover { color: var(--up-ink); background: var(--up-bg-hover); }

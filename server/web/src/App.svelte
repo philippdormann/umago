@@ -139,7 +139,9 @@
 </div>
 
 <style>
-  .page.wide { --up-page-max: 800px; gap: 36px; }
+  /* Site dashboard: wide enough that two-column breakdown cards fit their
+     tab rows (Sources alone has seven tabs) on a desktop display. */
+  .page.wide { --up-page-max: 1280px; gap: 36px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
   .brand { color: inherit; }
   .right { display: flex; align-items: center; gap: 18px; font: var(--up-type-ui); white-space: nowrap; flex-shrink: 0; }
