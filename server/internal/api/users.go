@@ -44,7 +44,10 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Email != "" {
-		_, _ = s.DB.ExecContext(r.Context(), `UPDATE users SET email = ? WHERE id = ?`, in.Email, u.ID)
+		if _, err := s.DB.ExecContext(r.Context(), `UPDATE users SET email = ? WHERE id = ?`, in.Email, u.ID); err != nil {
+			s.fail(w, err)
+			return
+		}
 		u.Email = in.Email
 	}
 	writeJSON(w, http.StatusCreated, u)

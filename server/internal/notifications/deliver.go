@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/philippdormann/umago/server/internal/anomalies"
@@ -118,6 +119,23 @@ type Dispatcher struct {
 	cooldown   map[string]time.Time
 	started    bool
 	wg         sync.WaitGroup
+	// Drop warnings are throttled like the ingest writer's: under a
+	// custom-event flood every drop would otherwise pay a synchronous
+	// log line on the collect handler, proportional to attack rate.
+	dropped  atomic.Int64
+	lastDrop atomic.Int64 // unix seconds
+}
+
+const dropLogPeriod = time.Minute
+
+// logDrop throttles drop warnings to one per dropLogPeriod, carrying
+// the running total like the events writer does.
+func (d *Dispatcher) logDrop(kind string, attrs ...any) {
+	n := d.dropped.Add(1)
+	now := time.Now().Unix()
+	if last := d.lastDrop.Load(); now-last >= int64(dropLogPeriod.Seconds()) && d.lastDrop.CompareAndSwap(last, now) {
+		d.Log.Warn(kind, append(attrs, "total_dropped", n)...)
+	}
 }
 
 // NewDispatcher returns a Dispatcher. Call Start before feeding candidates.
@@ -194,7 +212,7 @@ func (d *Dispatcher) NotifyEvent(c Candidate) {
 	select {
 	case d.candidates <- c:
 	default:
-		d.Log.Warn("notification.candidate_dropped", "site", c.SiteID, "event", c.Name)
+		d.logDrop("notification.candidate_dropped", "site", c.SiteID, "event", c.Name)
 	}
 }
 
@@ -289,7 +307,7 @@ func (d *Dispatcher) enqueue(item delivery) {
 	select {
 	case d.outgoing <- item:
 	default:
-		d.Log.Warn("notification.queue_full", "rule", item.rule.ID, "channel", item.rule.Channel)
+		d.logDrop("notification.queue_full", "rule", item.rule.ID, "channel", item.rule.Channel)
 	}
 }
 

@@ -180,7 +180,9 @@ func (s *Server) webauthnLoginBegin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Username string `json:"username"`
 	}
-	_ = readJSONOptional(w, r, &in)
+	if !readJSONOptional(w, r, &in) {
+		return // error response already written
+	}
 	var allow [][]byte
 	if in.Username != "" && s.Users != nil {
 		if u, uerr := s.Users.GetByUsername(r.Context(), in.Username); uerr == nil {

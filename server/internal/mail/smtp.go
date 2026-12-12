@@ -49,6 +49,10 @@ func (s *SMTP) Send(ctx context.Context, to []string, subject, html, text string
 	if err != nil {
 		return fmt.Errorf("mail: dial smtp: %w", err)
 	}
+	// Bound the whole conversation, not just the dial: a relay that
+	// accepts TCP then stalls would otherwise wedge the maintenance
+	// goroutine (rollups, pruning, mail) forever.
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	c, err := smtp.NewClient(conn, s.Host)
 	if err != nil {
 		_ = conn.Close()
