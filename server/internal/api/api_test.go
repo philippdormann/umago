@@ -137,6 +137,32 @@ func TestAuthSplit(t *testing.T) {
 	}
 }
 
+// A password sign-in records where it happened: the sessions list names
+// the browser, OS and device instead of an unknown device.
+func TestSessionsDescribeLogin(t *testing.T) {
+	s := newServer(t, "root", "correct-horse-1")
+	h := s.Handler()
+	rr := do(t, h, "POST", "/api/v1/auth/login", map[string]any{"username": "root", "password": "correct-horse-1"}, map[string]string{"User-Agent": chromeMac})
+	if rr.Code != 200 {
+		t.Fatalf("login: %d %s", rr.Code, rr.Body)
+	}
+	cookie := map[string]string{"Cookie": strings.Split(rr.Header().Get("Set-Cookie"), ";")[0]}
+	rr = do(t, h, "GET", "/api/v1/auth/sessions", nil, cookie)
+	if rr.Code != 200 {
+		t.Fatalf("sessions: %d %s", rr.Code, rr.Body)
+	}
+	var out struct {
+		Sessions []auth.SessionInfo `json:"sessions"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil || len(out.Sessions) != 1 {
+		t.Fatalf("sessions: %v %+v", err, out)
+	}
+	ss := out.Sessions[0]
+	if !ss.Current || ss.Browser != "Chrome" || ss.OS != "macOS" || ss.Device != "Desktop" || ss.IP != "203.0.113.9" {
+		t.Fatalf("session describes login: %+v", ss)
+	}
+}
+
 func TestIngestRollupStats(t *testing.T) {
 	s := newServer(t, "", "")
 	fixed := time.Date(2026, 9, 3, 12, 30, 0, 0, time.UTC)
@@ -258,6 +284,75 @@ func TestIngestRollupStats(t *testing.T) {
 	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM daily_stats`).Scan(&raw)
 	if raw != 0 {
 		t.Fatal("delete left rollups behind")
+	}
+}
+
+func TestSiteExport(t *testing.T) {
+	s := newServer(t, "", "")
+	s.Now = func() time.Time { return time.Date(2026, 9, 3, 12, 30, 0, 0, time.UTC) }
+	h := s.Handler()
+	ctx := context.Background()
+
+	create := func(domain string) siteView {
+		rr := do(t, h, "POST", "/api/v1/sites", map[string]any{"domain": domain}, nil)
+		if rr.Code != 201 {
+			t.Fatalf("create %s: %d %s", domain, rr.Code, rr.Body)
+		}
+		var st siteView
+		_ = json.Unmarshal(rr.Body.Bytes(), &st)
+		return st
+	}
+	a, b := create("example.com"), create("other.org")
+	row := func(id, dim, key string) {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO daily_stats (site_id, day, dim, key, pageviews, visitors) VALUES (?, '2026-09-01', ?, ?, 3, 2)`, id, dim, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row(a.ID, "page", "/a")
+	row(a.ID, "total", "")
+	row(b.ID, "page", "/b")
+
+	rr := do(t, h, "GET", "/api/v1/sites/"+a.ID+"/export", nil, nil)
+	if rr.Code != 200 {
+		t.Fatalf("site export: %d %s", rr.Code, rr.Body)
+	}
+	if cd := rr.Header().Get("Content-Disposition"); !strings.Contains(cd, "umago-export-example.com-20260903.json") {
+		t.Fatalf("filename: %q", cd)
+	}
+	var out struct {
+		Site       sites.Site     `json:"site"`
+		DailyStats []exportDayRow `json:"daily_stats"`
+		Sites      []sites.Site   `json:"sites"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Site.ID != a.ID || out.Site.Domain != "example.com" || len(out.Sites) != 0 {
+		t.Fatalf("site export site: %+v", out.Site)
+	}
+	if len(out.DailyStats) != 2 {
+		t.Fatalf("site export rows: %d (%+v)", len(out.DailyStats), out.DailyStats)
+	}
+	for _, r := range out.DailyStats {
+		if r.SiteID != a.ID {
+			t.Fatalf("leaked row for another site: %+v", r)
+		}
+	}
+	if strings.Contains(rr.Body.String(), "other.org") {
+		t.Fatal("body names the other site")
+	}
+
+	// The global export still carries every site and row.
+	rr = do(t, h, "GET", "/api/v1/export", nil, nil)
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"dim":"page"`) || !strings.Contains(rr.Body.String(), "other.org") {
+		t.Fatalf("global export: %d", rr.Code)
+	}
+	if cd := rr.Header().Get("Content-Disposition"); !strings.Contains(cd, "umago-export-20260903.json") {
+		t.Fatalf("global filename: %q", cd)
+	}
+
+	if rr := do(t, h, "GET", "/api/v1/sites/site_missing/export", nil, nil); rr.Code != 404 {
+		t.Fatalf("unknown site: %d %s", rr.Code, rr.Body)
 	}
 }
 
