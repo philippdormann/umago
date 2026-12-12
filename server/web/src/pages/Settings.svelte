@@ -1097,7 +1097,7 @@
   .tab-stack { display: flex; flex-direction: column; gap: 36px; }
   .setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 0; border-bottom: 1px solid var(--up-border-hairline); }
   .setting:last-child { border-bottom: none; }
-  .import-block { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--up-border-hairline); }
+  .import-block { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
   .import-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .import-form select, .import-form input[type='file'] { font: var(--up-type-meta); color: var(--up-ink); background: var(--up-bg); border: 1px solid var(--up-control-border); border-radius: var(--up-radius-control); height: 34px; padding: 0 8px; max-width: 100%; }
   .import-form input[type='file'] { font-size: 11px; }
