@@ -35,6 +35,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/notifications"
 	"github.com/philippdormann/umago/server/internal/oidc"
 	"github.com/philippdormann/umago/server/internal/passkeys"
+	"github.com/philippdormann/umago/server/internal/people"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
@@ -234,7 +235,7 @@ func run() error {
 		ScriptNames:   cfg.ScriptNames,
 		PropsOptions:  propsOptions(cfg),
 		Leader:        lease, InstanceID: instanceID, MetricsToken: cfg.MetricsToken,
-		Goals: goals.New(db), Anomalies: detector,
+		Goals: goals.New(db), Anomalies: detector, People: people.New(db),
 		Passkeys: pkStore, WebAuthnRPID: cfg.WebAuthnRPID, WebAuthnRPName: cfg.WebAuthnRPName, WebAuthnOrigins: cfg.WebAuthnOrigins,
 		BaseURL: cfg.BaseURL,
 		OIDC:    oidcClient, OIDCIssuer: cfg.OIDCIssuer, OIDCClientID: cfg.OIDCClientID, OIDCClientSecret: cfg.OIDCClientSecret,

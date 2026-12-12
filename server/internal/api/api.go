@@ -38,6 +38,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/notifications"
 	"github.com/philippdormann/umago/server/internal/oidc"
 	"github.com/philippdormann/umago/server/internal/passkeys"
+	"github.com/philippdormann/umago/server/internal/people"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/rollup"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
@@ -123,6 +124,9 @@ type Server struct {
 	// Goals and anomaly detection.
 	Goals     *goals.Store
 	Anomalies *anomalies.Detector
+
+	// People is the identified-user explorer (profiles + cohorts).
+	People *people.Store
 
 	// Passkeys + OIDC. Passkeys may be nil when RP config is only
 	// resolvable per-request; WebAuthn* fields then build a store on the
@@ -332,6 +336,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/sites/{id}/goals/{gid}", s.adminAuth(s.updateGoal))
 	mux.Handle("DELETE /api/v1/sites/{id}/goals/{gid}", s.adminAuth(s.deleteGoal))
 	mux.Handle("GET /api/v1/sites/{id}/goals/{gid}/stats", s.adminAuth(s.goalStats))
+	mux.Handle("GET /api/v1/sites/{id}/people", s.adminAuth(s.listPeople))
+	mux.Handle("GET /api/v1/sites/{id}/person", s.adminAuth(s.personProfile))
+	mux.Handle("GET /api/v1/sites/{id}/cohorts", s.adminAuth(s.siteCohorts))
 	mux.Handle("GET /api/v1/sites/{id}/anomalies", s.adminAuth(s.siteAnomalies))
 	mux.Handle("POST /api/v1/sites/{id}/anomalies/check", s.adminAuth(s.checkAnomaliesNow))
 	mux.Handle("GET /api/v1/sites/{id}/grants", s.adminAuth(s.listGrants))
@@ -390,7 +397,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/openapi.json", s.openapi)
 
 	// MCP (read-only) for AI agents: Streamable HTTP at /mcp.
-	mux.Handle("/mcp", s.mcpAuth(mcp.Handler(mcp.NewServer(mcp.Stores{RetentionDays: s.retentionDaysCtx, Sites: s.Sites, Stats: s.Stats, Search: s.searchStore(), Revenue: s.polarStore(), Funnels: s.Funnels, Journeys: s.Journeys, Annotations: s.Annotations, Goals: s.Goals, Anomalies: s.Anomalies, Now: s.Now}, Version), s.Log)))
+	mux.Handle("/mcp", s.mcpAuth(mcp.Handler(mcp.NewServer(mcp.Stores{RetentionDays: s.retentionDaysCtx, Sites: s.Sites, Stats: s.Stats, Search: s.searchStore(), Revenue: s.polarStore(), Funnels: s.Funnels, Journeys: s.Journeys, Annotations: s.Annotations, Goals: s.Goals, Anomalies: s.Anomalies, People: s.People, Now: s.Now}, Version), s.Log)))
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
@@ -1379,7 +1386,7 @@ func readJSONOptional(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, annotations.ErrNotFound), errors.Is(err, users.ErrNotFound), errors.Is(err, notifications.ErrNotFound), errors.Is(err, segments.ErrNotFound), errors.Is(err, goals.ErrNotFound), errors.Is(err, passkeys.ErrNotFound):
+	case errors.Is(err, sites.ErrNotFound), errors.Is(err, tokens.ErrNotFound), errors.Is(err, searchconsole.ErrNotConnected), errors.Is(err, polar.ErrNotConnected), errors.Is(err, links.ErrNotFound), errors.Is(err, funnels.ErrNotFound), errors.Is(err, annotations.ErrNotFound), errors.Is(err, users.ErrNotFound), errors.Is(err, notifications.ErrNotFound), errors.Is(err, segments.ErrNotFound), errors.Is(err, goals.ErrNotFound), errors.Is(err, passkeys.ErrNotFound), errors.Is(err, people.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, polar.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error())

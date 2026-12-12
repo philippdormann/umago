@@ -22,6 +22,7 @@ import (
 	"github.com/philippdormann/umago/server/internal/funnels"
 	"github.com/philippdormann/umago/server/internal/goals"
 	"github.com/philippdormann/umago/server/internal/journeys"
+	"github.com/philippdormann/umago/server/internal/people"
 	"github.com/philippdormann/umago/server/internal/polar"
 	"github.com/philippdormann/umago/server/internal/searchconsole"
 	"github.com/philippdormann/umago/server/internal/sites"
@@ -41,6 +42,7 @@ type Stores struct {
 	Annotations   *annotations.Store
 	Goals         *goals.Store
 	Anomalies     *anomalies.Detector
+	People        *people.Store
 	Now           func() time.Time
 }
 
@@ -59,6 +61,7 @@ func NewServer(st Stores, version string) *sdk.Server {
 			"search_terms lists the Google search queries that brought clicks and impressions, from Search Console; it is only populated for sites the owner has connected, and Google's data trails by two to three days. " +
 			"revenue gives Polar sales for a site: totals, the previous window, a series, revenue per visitor, and revenue attributed to first-touch referrer, source, campaign, landing page, country and product. Revenue is net of discounts and tax, less refunds, in minor units (cents, pence) of the given currency; refunds reduce the day the order was placed. " +
 			"annotations lists the notes a site's owner pinned to moments on the traffic chart, with their time, text and colour; use it to explain a spike or dip. " +
+			"people lists visitors who explicitly identified themselves (identify) with forever-rollup totals, or one user's profile with recent activity and goal hits; cohorts gives weekly first-seen retention for identified users only (anonymous visitors are day-salted and cannot be tracked across days, so never present cohorts as all-traffic retention). " +
 			"Attribution works like this: the site's snippet records each visitor's first referrer and landing URL in their own browser, the site passes them into the Polar checkout metadata, and Umago normalises them with the same rules as page views, so 'revenue by source' lines up with 'sources'. Orders placed before the site started passing attribution, and orders whose buyer arrived direct, both appear under the empty key; attributed_orders and unattributed_orders say how many of each there are, so do not read an empty-key total as 'direct traffic converts best' when most orders predate attribution.",
 	})
 	t := &tools{st: st}
@@ -92,6 +95,10 @@ func NewServer(st Stores, version string) *sdk.Server {
 		Description: "Saved conversion goals for one site over a range: conversions, distinct visitor-days converting, and conversion rate versus total visitors. Only enabled goals are evaluated; reads raw events, limited by retention."}, t.goals)
 	sdk.AddTool(s, &sdk.Tool{Name: "anomalies", Title: "Anomaly detection", Annotations: ro,
 		Description: "Detect abnormal traffic for one site: yesterday (or the last complete hour) versus the median of the same slot over previous weeks, per total and top breakdown keys. Returns only breaches beyond the thresholds."}, t.anomaliesTool)
+	sdk.AddTool(s, &sdk.Tool{Name: "people", Title: "Identified users", Annotations: ro,
+		Description: "List visitors who explicitly identified themselves (umago.identify) on one site, from the forever rollups: first/last seen, active days, pageviews, events and visits. With distinct_id, returns one user's profile: rollup totals, recent activity (raw events, limited by retention) with event properties, and goal conversions. Anonymous visitors are never reconstructed across days."}, t.people)
+	sdk.AddTool(s, &sdk.Tool{Name: "cohorts", Title: "Cohort retention", Annotations: ro,
+		Description: "Weekly first-seen cohort retention for identified users on one site: users per cohort week (Monday), active-days and usage per user, and the share active at each of the next 12 week offsets. reliable is false for cohorts under 30 users; retention beyond the elapsed weeks is flagged observable=false. Anonymous visitors cannot be cohorted (daily-salted hashes), so cohorts cover identified users only; identified_pageviews_share says how much traffic that is."}, t.cohorts)
 	return s
 }
 
@@ -961,6 +968,74 @@ func (t *tools) goals(ctx context.Context, _ *sdk.CallToolRequest, in GoalsIn) (
 		res = []goals.Result{}
 	}
 	return nil, GoalsOut{Site: s.Name, Range: rng, Results: res}, nil
+}
+
+// ---- people + cohorts ----
+
+type PeopleIn struct {
+	Site       string `json:"site" jsonschema:"site id, name or domain"`
+	DistinctID string `json:"distinct_id,omitempty" jsonschema:"when set, return this one identified user's profile instead of a list"`
+	Query      string `json:"query,omitempty" jsonschema:"substring filter on distinct_id (list mode)"`
+	Sort       string `json:"sort,omitempty" jsonschema:"recent (default), active, newest or longest (list mode)"`
+	Limit      int    `json:"limit,omitempty" jsonschema:"1-500, default 100 (list mode)"`
+}
+
+type PeopleOut struct {
+	Site    string             `json:"site"`
+	People  []people.PersonRow `json:"people,omitempty"`
+	Profile *people.Profile    `json:"profile,omitempty"`
+}
+
+func (t *tools) people(ctx context.Context, _ *sdk.CallToolRequest, in PeopleIn) (*sdk.CallToolResult, PeopleOut, error) {
+	s, err := t.resolve(ctx, in.Site)
+	if err != nil {
+		return nil, PeopleOut{}, err
+	}
+	if t.st.People == nil {
+		return nil, PeopleOut{}, fmt.Errorf("people explorer is not configured")
+	}
+	out := PeopleOut{Site: s.Name}
+	if id := strings.TrimSpace(in.DistinctID); id != "" {
+		prof, err := t.st.People.Profile(ctx, s.ID, id)
+		if err != nil {
+			return nil, PeopleOut{}, err
+		}
+		out.Profile = &prof
+		return nil, out, nil
+	}
+	limit := clampLimit(in.Limit, 100, 500)
+	out.People, err = t.st.People.List(ctx, s.ID, strings.TrimSpace(in.Query), strings.ToLower(strings.TrimSpace(in.Sort)), limit, 0)
+	if err != nil {
+		return nil, PeopleOut{}, err
+	}
+	if out.People == nil {
+		out.People = []people.PersonRow{}
+	}
+	return nil, out, nil
+}
+
+type CohortsIn struct {
+	Site string `json:"site" jsonschema:"site id, name or domain"`
+}
+
+type CohortsOut struct {
+	Site string `json:"site"`
+	people.CohortReport
+}
+
+func (t *tools) cohorts(ctx context.Context, _ *sdk.CallToolRequest, in CohortsIn) (*sdk.CallToolResult, CohortsOut, error) {
+	s, err := t.resolve(ctx, in.Site)
+	if err != nil {
+		return nil, CohortsOut{}, err
+	}
+	if t.st.People == nil {
+		return nil, CohortsOut{}, fmt.Errorf("people explorer is not configured")
+	}
+	rep, err := t.st.People.Cohorts(ctx, s.ID, t.st.Now())
+	if err != nil {
+		return nil, CohortsOut{}, err
+	}
+	return nil, CohortsOut{Site: s.Name, CohortReport: rep}, nil
 }
 
 // ---- anomalies ----

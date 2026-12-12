@@ -68,6 +68,19 @@ type Result struct {
 	RateHigh  float64 `json:"rate_high"`
 	Reliable  bool    `json:"reliable"`
 	Truncated bool    `json:"truncated,omitempty"`
+	// PropKey and PropBreakdown are filled only when a caller asks for a
+	// property breakdown of an event goal (see the goal stats endpoint);
+	// they come from the forever event-prop rollups.
+	PropKey       string      `json:"prop_key,omitempty"`
+	PropBreakdown []PropValue `json:"prop_breakdown,omitempty"`
+}
+
+// PropValue is one property value's share of an event goal over a window.
+type PropValue struct {
+	Value    string `json:"value"`
+	Count    int    `json:"count"`
+	Visitors int    `json:"visitors"`
+	Users    int    `json:"users"`
 }
 
 // Store persists goals and reads raw events to evaluate them.

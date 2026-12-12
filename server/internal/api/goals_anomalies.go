@@ -156,6 +156,22 @@ func (s *Server) goalStats(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, res := range all {
 		if res.Goal.ID == g.ID {
+			// Optional property breakdown for event goals, from the
+			// forever event-prop rollups (works past raw retention).
+			if key := strings.TrimSpace(r.URL.Query().Get("prop_key")); key != "" && g.Type == "event" {
+				vals, _, verr := s.Stats.EventValuesRollup(r.Context(), siteID, g.EventName, key, from, to, 100, 0)
+				if verr != nil {
+					s.fail(w, verr)
+					return
+				}
+				res.PropKey = key
+				res.PropBreakdown = []goals.PropValue{}
+				for _, v := range vals {
+					res.PropBreakdown = append(res.PropBreakdown, goals.PropValue{
+						Value: v.Value, Count: v.Count, Visitors: v.Visitors, Users: v.Users,
+					})
+				}
+			}
 			writeJSON(w, http.StatusOK, res)
 			return
 		}

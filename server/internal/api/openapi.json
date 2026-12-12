@@ -1336,7 +1336,7 @@
   },
     "/api/v1/sites/{id}/goals/{gid}/stats": {
     "get": {
-      "summary": "Evaluate one goal over a range",
+      "summary": "Evaluate one goal over a range, with Wilson rate interval; event goals accept ?prop_key= for a forever-rollup property breakdown",
       "responses": {
         "200": {
           "description": "Goal result"
@@ -1363,6 +1363,39 @@
         },
         "409": {
           "description": "Not leader"
+        }
+      }
+    }
+  },
+    "/api/v1/sites/{id}/people": {
+    "get": {
+      "summary": "List identified users (identify()) from forever rollups; ?q= substring, ?sort=recent|active|newest|longest",
+      "responses": {
+        "200": {
+          "description": "Identified users, one page"
+        }
+      }
+    }
+  },
+    "/api/v1/sites/{id}/person": {
+    "get": {
+      "summary": "One identified user's profile: rollup totals, recent raw activity with props, goal hits; ?distinct_id= required",
+      "responses": {
+        "200": {
+          "description": "User profile"
+        },
+        "404": {
+          "description": "Unknown user"
+        }
+      }
+    }
+  },
+    "/api/v1/sites/{id}/cohorts": {
+    "get": {
+      "summary": "Weekly first-seen cohort retention (12 week offsets) for identified users, with identified share of pageviews",
+      "responses": {
+        "200": {
+          "description": "Cohort report"
         }
       }
     }
