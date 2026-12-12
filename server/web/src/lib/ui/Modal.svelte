@@ -41,12 +41,15 @@
     onCloseAutoFocus={handleCloseAutoFocus}
     class="max-w-[560px] gap-0 p-0 sm:max-w-[560px]"
   >
-    <Dialog.Header class="flex-row items-start justify-between gap-4 p-5 pb-3 text-left">
+    <Dialog.Header class="flex-row items-start justify-between gap-4 p-5 pb-0 text-left">
       <div>
         <Dialog.Title class="text-sm font-bold">{title}</Dialog.Title>
         {#if subtitle}<Dialog.Description class="mt-0.5 text-[13px]">{subtitle}</Dialog.Description>{/if}
       </div>
     </Dialog.Header>
-    <div class="max-h-[min(80vh,720px)] overflow-auto px-5 pb-5">{@render children()}</div>
+    <!-- pt-3 (was header pb-3): keeps the first field's focus ring inside this
+         scroll box instead of clipping it at the top edge. scroll-p-3 does the
+         same when a focused field is scrolled to any edge of a tall modal. -->
+    <div class="max-h-[min(80vh,720px)] scroll-p-3 overflow-auto px-5 pt-3 pb-5">{@render children()}</div>
   </Dialog.Content>
 </Dialog.Root>
