@@ -31,6 +31,34 @@ export function fmtDelta(now: number, prev: number): string {
   return (d > 0 ? '+' : '') + d + '%'
 }
 
+/** Server-side change object (stats.Change): pct is null on small bases. */
+export interface ChangeLike {
+  pct: number | null
+  low_pct?: number | null
+  high_pct?: number | null
+  current: number
+  base: number
+  reliable?: boolean
+  significant?: boolean
+}
+
+/**
+ * Headline delta honoring the server's honesty layer: a reliable percent
+ * when the base supports one, otherwise the absolute change ("+12")
+ * instead of a noisy percent. Falls back to fmtDelta for old payloads.
+ */
+export function fmtChange(c: ChangeLike | undefined, now: number, prev: number): string {
+  if (!c) return fmtDelta(now, prev)
+  if (c.pct != null) {
+    const p = Math.round(c.pct)
+    return p === 0 ? '0%' : (p > 0 ? '+' : '') + p + '%'
+  }
+  if (prev === 0) return now > 0 ? 'new' : ''
+  const d = now - prev
+  if (d === 0) return '0'
+  return (d > 0 ? '+' : '-') + fmtNum(Math.abs(d))
+}
+
 /** "1.62" views per visitor. */
 export function fmtRatio(views: number, visitors: number): string {
   if (visitors === 0) return '0'

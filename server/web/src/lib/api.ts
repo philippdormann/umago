@@ -132,6 +132,69 @@ export interface Summary {
   compare_to?: string
   prev_series?: Point[]
   prev_breakdowns?: Record<Dim, Row[]>
+  visitors_change?: Change
+  pageviews_change?: Change
+  fidelity?: Fidelity
+}
+
+/** Honesty-aware comparison vs the previous window (stats.Change). */
+export interface Change {
+  pct: number | null
+  low_pct?: number | null
+  high_pct?: number | null
+  current: number
+  base: number
+  reliable: boolean
+  significant: boolean
+}
+
+/** Where a Summary's numbers came from (stats.Fidelity). */
+export interface Fidelity {
+  source: 'rollup' | 'raw' | string
+  visitor_metric: string
+  truncated?: boolean
+  folded_other_pct?: number
+}
+
+/** One identified user (people.PersonRow). */
+export interface PersonRow {
+  distinct_id: string
+  first_seen: string
+  last_seen: string
+  active_days: number
+  pageviews: number
+  events: number
+  visits: number
+}
+
+/** Full identified-user profile (people.Profile). */
+export interface PersonProfile extends PersonRow {
+  recent_events: {
+    ts: string
+    kind: string
+    name?: string
+    path?: string
+    country?: string
+    browser?: string
+    props?: { key: string; value: string }[]
+  }[]
+  goal_hits: { goal_id: string; goal_name: string; conversions: number }[]
+}
+
+/** Weekly cohort retention report (people.CohortReport). */
+export interface CohortReport {
+  cohorts: {
+    week: string
+    users: number
+    reliable: boolean
+    active_days_avg: number
+    pageviews_per_user: number
+    events_per_user: number
+    retention: { week_offset: number; active_users: number; rate: number; observable: boolean }[]
+  }[]
+  identified_users: number
+  identified_pageviews_share: number
+  truncated?: boolean
 }
 
 /** A note pinned to a moment on the chart. */
@@ -359,6 +422,8 @@ export interface FunnelResult {
   steps: FunnelStepResult[]
   truncated?: boolean
   conversion: number
+  conversion_low?: number
+  conversion_high?: number
 }
 
 interface JourneyPath {
@@ -520,7 +585,12 @@ export interface GoalResult {
   conversions: number
   visitors: number
   conversion_rate: number
+  rate_low?: number
+  rate_high?: number
+  reliable?: boolean
   truncated?: boolean
+  prop_key?: string
+  prop_breakdown?: { value: string; count: number; visitors: number; users: number }[]
 }
 
 export interface Detection {
@@ -874,10 +944,24 @@ export const api = {
   searchTerms: (id: string, range: Range) => request<{ range: Range; rows: SearchTerm[] }>('GET', `/api/v1/sites/${id}/search-terms?range=${range}&limit=500`),
   goals: (id: string) => request<{ goals: Goal[] }>('GET', `/api/v1/sites/${id}/goals`),
   goalsEval: (id: string, range: Range) => request<{ results: GoalResult[]; range: string }>('GET', `/api/v1/sites/${id}/goals?range=${range}`),
+  goalStats: (id: string, gid: string, range: Range, propKey = '') =>
+    request<GoalResult>('GET', `/api/v1/sites/${id}/goals/${gid}/stats?range=${range}${propKey ? '&prop_key=' + encodeURIComponent(propKey) : ''}`),
   createGoal: (id: string, input: { name: string; type: 'event' | 'page'; event_name?: string; path?: string; enabled?: boolean }) => request<Goal>('POST', `/api/v1/sites/${id}/goals`, input),
   updateGoal: (id: string, gid: string, patch: Partial<{ name: string; type: 'event' | 'page'; event_name: string; path: string; enabled: boolean; position: number }>) => request<Goal>('PUT', `/api/v1/sites/${id}/goals/${gid}`, patch),
   deleteGoal: (id: string, gid: string) => request<void>('DELETE', `/api/v1/sites/${id}/goals/${gid}`),
   anomalies: (id: string, window: 'daily' | 'hourly' = 'daily') => request<{ window: string; anomalies: Detection[] }>('GET', `/api/v1/sites/${id}/anomalies?window=${window}`),
+  people: (id: string, opts: { q?: string; sort?: string; limit?: number; offset?: number } = {}) => {
+    const params = new URLSearchParams()
+    if (opts.q) params.set('q', opts.q)
+    if (opts.sort) params.set('sort', opts.sort)
+    if (opts.limit) params.set('limit', String(opts.limit))
+    if (opts.offset) params.set('offset', String(opts.offset))
+    const qs = params.toString()
+    return request<{ people: PersonRow[] }>('GET', `/api/v1/sites/${id}/people${qs ? '?' + qs : ''}`)
+  },
+  person: (id: string, distinctID: string) =>
+    request<PersonProfile>('GET', `/api/v1/sites/${id}/person?distinct_id=${encodeURIComponent(distinctID)}`),
+  cohorts: (id: string) => request<CohortReport>('GET', `/api/v1/sites/${id}/cohorts`),
   grants: (id: string) => request<{ grants: Grant[] }>('GET', `/api/v1/sites/${id}/grants`),
   setGrant: (id: string, input: { user_id: string; role: string }) => request<Grant>('POST', `/api/v1/sites/${id}/grants`, input),
   deleteGrant: (id: string, uid: string) => request<void>('DELETE', `/api/v1/sites/${id}/grants/${uid}`),

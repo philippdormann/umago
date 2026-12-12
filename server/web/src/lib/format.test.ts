@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countryCentroid, countryName, flag, fmtAgo, fmtDelta, fmtExact, fmtNum, fmtRatio, fmtUntil } from './format'
+import { countryCentroid, countryName, flag, fmtAgo, fmtChange, fmtDelta, fmtExact, fmtNum, fmtRatio, fmtUntil } from './format'
 
 describe('format', () => {
   it('compacts numbers', () => {
@@ -13,6 +13,16 @@ describe('format', () => {
     expect(fmtDelta(97, 100)).toBe('-3%')
     expect(fmtDelta(5, 0)).toBe('new')
     expect(fmtDelta(0, 0)).toBe('')
+  })
+  it('formats honest changes', () => {
+    // Reliable base: percent headline.
+    expect(fmtChange({ pct: 55, current: 310, base: 200, reliable: true }, 310, 200)).toBe('+55%')
+    // Small base: pct suppressed server-side, show the absolute move.
+    expect(fmtChange({ pct: null, current: 6, base: 3 }, 6, 3)).toBe('+3')
+    expect(fmtChange({ pct: null, current: 2, base: 9 }, 2, 9)).toBe('-7')
+    expect(fmtChange({ pct: null, current: 4, base: 0 }, 4, 0)).toBe('new')
+    // Old payloads without the change object fall back to fmtDelta.
+    expect(fmtChange(undefined, 108, 100)).toBe('+8%')
   })
   it('formats ratios', () => {
     expect(fmtRatio(162, 100)).toBe('1.62')

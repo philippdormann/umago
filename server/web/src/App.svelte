@@ -5,6 +5,7 @@
   import Login from './pages/Login.svelte'
   import Sites from './pages/Sites.svelte'
   import Site from './pages/Site.svelte'
+  import People from './pages/People.svelte'
   import Settings from './pages/Settings.svelte'
   import Share from './pages/Share.svelte'
   import { setBaseAccent } from './lib/accent'
@@ -62,7 +63,7 @@
     main.scrollIntoView()
   }
   const ROUTE_TITLES: Record<string, string> = {
-    sites: 'Websites', site: 'Analytics', settings: 'Settings',
+    sites: 'Websites', site: 'Analytics', people: 'People', settings: 'Settings',
     share: 'Shared dashboard', notfound: 'Not found',
   }
   // Move focus into the boundary fallback so screen readers announce the error.
@@ -113,6 +114,8 @@
               <Sites />
             {:else if route.name === 'site'}
               <Site id={route.params.id} />
+            {:else if route.name === 'people'}
+              <People id={route.params.id} />
             {:else if route.name === 'settings'}
               <Settings ontitle={(t) => (title = t || 'Umago')} />
             {:else}

@@ -2,7 +2,8 @@
   // Per-site dashboard: metrics, chart, breakdowns, world map, settings.
   import { api, conditionsFromURL, DEFAULT_RANGE, DIMS, flatFilters, googleConnectURL, isRange, polarApi, RANGES, refIconURL, siteIconURL, type Activity, type Annotation, type CompareMode, type Condition, type Detection, type Dim, type EventKey, type EventValue, type Filters, type Funnel, type FunnelStep, type Goal, type GoalResult, type GoogleStatus, type Grant, type JourneyReport, type Link, type Live, type MailReport, type NotificationChannel, type NotificationInput, type NotificationRule, type Operator, type PolarStatus, type Range, type Revenue, type RevenueDim, type Row, type SearchTerm, type Segment as SavedSegment, type Share, type Site, type Summary, type Team, type VisitRow, type VitalStats, type VitalsReport } from '../lib/api'
   import { setAccentOverride } from '../lib/accent'
-  import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
+  import { countryName, flag, fmtAgo, fmtAvgDur, fmtBounce, fmtChange, fmtDelta, fmtDur, fmtExact, fmtMoney, fmtNum, fmtRatio } from '../lib/format'
+  import { link } from '../lib/router.svelte'
   import { pageIn, panel } from '../lib/motion'
   import Icon from '../lib/ui/Icon.svelte'
   import Segment from '../lib/ui/Segment.svelte'
@@ -468,7 +469,7 @@
 
   // Funnels: saved definitions plus the evaluated one.
   let funnels = $state<Funnel[]>([])
-  let funnelResults = $state<Record<string, { visitors: number; conversion: number; steps: { value: string; visitors: number; rate: number }[] }>>({})
+  let funnelResults = $state<Record<string, { visitors: number; conversion: number; conversion_low?: number; conversion_high?: number; steps: { value: string; visitors: number; rate: number }[] }>>({})
   let funnelForm = $state<{ id: string; name: string; steps: FunnelStep[] } | null>(null)
   async function loadFunnels() {
     try {
@@ -482,7 +483,7 @@
     if (!range || (range === 'custom' && (!customFrom || !customTo))) return
     try {
       const r = await api.funnel(id, fid, range, rangeOpts)
-      funnelResults[fid] = { visitors: r.result.steps[0]?.visitors ?? 0, conversion: r.result.conversion, steps: r.result.steps.map((s) => ({ value: s.step.value, visitors: s.visitors, rate: s.rate })) }
+      funnelResults[fid] = { visitors: r.result.steps[0]?.visitors ?? 0, conversion: r.result.conversion, conversion_low: r.result.conversion_low, conversion_high: r.result.conversion_high, steps: r.result.steps.map((s) => ({ value: s.step.value, visitors: s.visitors, rate: s.rate })) }
     } catch {
       delete funnelResults[fid]
     }
@@ -1125,6 +1126,7 @@
     <div class="ranges"><Segment options={RANGES.map((r) => ({ value: r, label: r }))} value={range === 'custom' ? ((site.default_range || DEFAULT_RANGE) as Exclude<Range, 'custom'>) : range || DEFAULT_RANGE} gap={14} label="Date range" onchange={(r) => { range = r; compare = '' }} /></div>
     <button type="button" class="plain" class:on={range === 'custom'} onclick={() => { range = 'custom' }}>Custom</button>
     <button type="button" class="plain" class:on={!!compare} disabled={hasFilters} title={hasFilters ? 'Compare is unavailable while filters are active. Clear filters to overlay another window' : `Overlay a comparison window: ${compare ? compareLabel[compare] : 'previous window by default'}. Click again for the next mode`} onclick={cycleCompare}>{compare ? `Compare · ${compareLabel[compare]}` : 'Compare'}</button>
+    <a class="plain" href={`/s/${id}/people`} onclick={link} title="Visitors who identified themselves (identify())">People</a>
     {#if canWrite}<button type="button" class="plain" class:on={settingsOpen} aria-expanded={settingsOpen} aria-controls="site-settings" onclick={() => (settingsOpen = !settingsOpen)}>Settings</button>{/if}
   </div>
   {#if range === 'custom'}
@@ -1515,9 +1517,9 @@
 
   <div class="strip">
     <div class="metrics">
-      <MetricStat label="Visitors" value={fmtNum(stats.totals.visitors)} delta={stats.previous_unavailable ? '' : fmtDelta(stats.totals.visitors, stats.previous.visitors)} />
+      <MetricStat label="Visitors" value={fmtNum(stats.totals.visitors)} delta={stats.previous_unavailable ? '' : fmtChange(stats.visitors_change, stats.totals.visitors, stats.previous.visitors)} />
       <MetricStat label="Visits" value={fmtNum(stats.totals.visits ?? 0)} delta={stats.previous_unavailable ? '' : fmtDelta(stats.totals.visits ?? 0, stats.previous.visits ?? 0)} />
-      <MetricStat label="Page views" value={fmtNum(stats.totals.pageviews)} delta={stats.previous_unavailable ? '' : fmtDelta(stats.totals.pageviews, stats.previous.pageviews)} />
+      <MetricStat label="Page views" value={fmtNum(stats.totals.pageviews)} delta={stats.previous_unavailable ? '' : fmtChange(stats.pageviews_change, stats.totals.pageviews, stats.previous.pageviews)} />
       <MetricStat label="Views / visitor" value={fmtRatio(stats.totals.pageviews, stats.totals.visitors)} />
       <MetricStat label="Bounce rate" value={fmtBounce(stats.totals.bounces ?? 0, stats.totals.visits ?? 0)} delta={stats.previous_unavailable ? '' : fmtDelta(stats.totals.bounces ?? 0, stats.previous.bounces ?? 0)} />
       <MetricStat label="Avg visit" value={fmtAvgDur(stats.totals.duration ?? 0, stats.totals.visits ?? 0)} />
@@ -1529,6 +1531,17 @@
         </div>
       {/if}
     </div>
+    {#if stats.fidelity}
+      <p class="hint fidelity-note">
+        {#if stats.fidelity.source === 'raw'}
+          Filtered view from raw events (kept {stats.retention_days} days)
+        {:else if stats.fidelity.visitor_metric === 'sum_of_daily_uniques'}
+          Visitors are daily uniques summed over the range{#if stats.fidelity.folded_other_pct} · {stats.fidelity.folded_other_pct}% of breakdowns folded into “Other”{/if}
+        {:else}
+          Visitors are bucket uniques summed over the range{#if stats.fidelity.folded_other_pct} · {stats.fidelity.folded_other_pct}% of breakdowns folded into “Other”{/if}
+        {/if}
+      </p>
+    {/if}
   </div>
 
   <div class="segments-bar">
@@ -1804,7 +1817,7 @@
                   <span class="muted">{fmtNum(st.visitors)} · {(st.rate * 100).toFixed(1)}%</span>
                 </div>
               {/each}
-              <div class="hint">Conversion {(res.conversion * 100).toFixed(1)}% of {fmtNum(res.visitors)} entering visits</div>
+              <div class="hint">Conversion {(res.conversion * 100).toFixed(1)}%{#if res.conversion_low != null} (95% CI {(res.conversion_low * 100).toFixed(1)}–{((res.conversion_high ?? 0) * 100).toFixed(1)}%){/if} of {fmtNum(res.visitors)} entering visits{#if res.visitors < 30} · small sample{/if}</div>
             {:else}
               <p class="muted">Evaluating…</p>
             {/if}
@@ -1836,7 +1849,7 @@
               {#if canWrite}<button type="button" class="plain" onclick={() => removeGoal(g.id)}>Delete</button>{/if}
             </div>
             {#if res}
-              <div class="hint">{fmtNum(res.conversions)} conversions · {fmtNum(res.visitors)} visitors · {(res.conversion_rate * 100).toFixed(2)}% of visitors{#if res.truncated} · cut at retention cap{/if}</div>
+              <div class="hint">{fmtNum(res.conversions)} conversions · {fmtNum(res.visitors)} visitors · {(res.conversion_rate * 100).toFixed(2)}% of visitors{#if res.rate_low != null} · 95% CI {(res.rate_low * 100).toFixed(1)}–{((res.rate_high ?? 0) * 100).toFixed(1)}%{/if}{#if res.reliable === false} · small sample{/if}{#if res.truncated} · cut at retention cap{/if}</div>
             {:else if g.enabled}
               <p class="muted">Evaluating…</p>
             {/if}
