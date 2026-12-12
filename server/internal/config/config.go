@@ -362,6 +362,10 @@ var weakPasswords = map[string]bool{
 	"password": true, "password123": true, "password1": true,
 	"umago": true, "umago123": true, "admin": true, "admin123": true,
 	"secret": true, "letmein": true, "default": true,
+	// The placeholders shipped in .env.example and the compose samples:
+	// refusing them turns an unchanged `cp .env.example .env` into a loud
+	// boot failure instead of a publicly known admin password.
+	"replace-with-a-unique-password": true,
 }
 
 func isWeakPassword(pw string) bool {
@@ -369,7 +373,8 @@ func isWeakPassword(pw string) bool {
 	if weakPasswords[lower] {
 		return true
 	}
-	return strings.Contains(lower, "change-me") || strings.Contains(lower, "changeme")
+	return strings.Contains(lower, "change-me") || strings.Contains(lower, "changeme") ||
+		strings.HasPrefix(lower, "replace-with-") || strings.Contains(lower, "replace-with-a")
 }
 
 func splitCSV(v string) []string {

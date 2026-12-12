@@ -188,6 +188,11 @@ func TestFailClosed(t *testing.T) {
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "well-known default") {
 		t.Fatalf("weak password err = %v", err)
 	}
+	// The exact placeholder from .env.example must also be refused.
+	t.Setenv("UMAGO_ADMIN_PASSWORD", "replace-with-a-unique-password")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "well-known default") {
+		t.Fatalf("sample-env password err = %v", err)
+	}
 	t.Setenv("UMAGO_ADMIN_PASSWORD", "a-real-unique-password")
 	if _, err := Load(); err != nil {
 		t.Fatalf("strong password: %v", err)
