@@ -782,8 +782,9 @@
         <div class="label">First day of the week</div>
         <div class="hint">Default weekday order in the Activity heatmap. Users can override it in My profile; shared dashboards use this.</div>
       </div>
+      <!-- Option values must stay strings like the select value below: Svelte matches them with Object.is, so numeric option values would leave the select blank. -->
       <select aria-label="First day of the week" value={String(clampFirstWeekday(settings.first_weekday))} onchange={(e) => save({ first_weekday: Number(e.currentTarget.value) })}>
-        {#each WEEKDAYS as d (d.value)}<option value={d.value}>{d.label}</option>{/each}
+        {#each WEEKDAYS as d (d.value)}<option value={String(d.value)}>{d.label}</option>{/each}
       </select>
     </div>
   </section>
@@ -889,7 +890,7 @@
       </div>
       <select aria-label="First day of the week" value={myFirstWeekday} disabled={!me.user_id} onchange={(e) => saveMyFirstWeekday(e.currentTarget.value)}>
         <option value="">Follow the system default ({weekdayLabel(me.first_weekday_system)})</option>
-        {#each WEEKDAYS as d (d.value)}<option value={d.value}>{d.label}</option>{/each}
+        {#each WEEKDAYS as d (d.value)}<option value={String(d.value)}>{d.label}</option>{/each}
       </select>
     </div>
     <div class="setting">
@@ -1447,6 +1448,8 @@
   .remove { font-size: 16px; color: var(--up-text-faint); line-height: 1; }
   .remove:hover { color: var(--up-degraded-strong); }
   .row-actions select, .modal-form select { font: var(--up-type-meta); color: var(--up-ink); background: var(--up-bg); border: 1px solid var(--up-control-border); border-radius: var(--up-radius-control); height: 30px; padding: 0 8px; }
+  /* Bare selects in setting rows (first day of the week): match the text inputs (.ctl is 220px). min-width lets the long "Follow the system default" label in My profile expand past it. */
+  .setting select { font: var(--up-type-meta); color: var(--up-ink); background: var(--up-bg); border: 1px solid var(--up-control-border); border-radius: var(--up-radius-control); height: 34px; padding: 0 8px; min-width: 220px; max-width: 100%; flex-shrink: 0; }
   .list-actions { display: flex; padding-top: 6px; }
   .modal-form { display: flex; flex-direction: column; gap: 12px; }
   .modal-form select { height: 34px; }
