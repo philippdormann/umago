@@ -36,9 +36,9 @@
   let seen = ''
   const windowKey = () => `${slug}|${range}`
 
-  async function load() {
+  async function load(quiet = false) {
     if (missing) return
-    failed = false
+    if (!quiet) failed = false
     try {
       const r = await api.publicShare(slug, range || undefined)
       name = r.site.name
@@ -56,7 +56,8 @@
         missing = true
       } else if (e?.status === 401) {
         locked = true
-      } else {
+      } else if (!quiet) {
+        // Quiet (poll) failures keep the last good dashboard on screen.
         failed = true
         pushToast(e?.message ? `Could not load this dashboard: ${e.message}` : 'Could not load this dashboard.')
       }
@@ -99,6 +100,16 @@
       alive = false
       window.clearInterval(timer)
     }
+  })
+
+  // Wallboard embeds (?header=0) stay fresh like the widget does:
+  // refresh silently once a minute while the tab is visible.
+  $effect(() => {
+    if (widget || locked || missing || !stats) return
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load(true)
+    }, 60_000)
+    return () => window.clearInterval(timer)
   })
 
   $effect(() => {
@@ -190,7 +201,7 @@
   <div class="missing-card">
     <h2 class="missing-title">Could not load this dashboard</h2>
     <p class="muted">Check your connection and try again.</p>
-    <div class="missing-actions"><Button size="sm" onclick={load}>Retry</Button></div>
+    <div class="missing-actions"><Button size="sm" onclick={() => void load()}>Retry</Button></div>
   </div>
 {:else}
   <div class="title"><div class="skel skel-title"></div></div>
