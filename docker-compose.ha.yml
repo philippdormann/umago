@@ -1,0 +1,84 @@
+# Multi-instance / HA deployment: two Umago replicas against one Postgres.
+#
+#   cp .env.example .env   # set UMAGO_ADMIN_USER/PASSWORD, POSTGRES_PASSWORD,
+#                          # UMAGO_ENCRYPTION_KEY and UMAGO_METRICS_TOKEN
+#   docker compose -f docker-compose.ha.yml up -d --build
+#
+# Both replicas serve collect + reads (no sticky sessions needed: sessions,
+# 2FA challenges and login throttling live in the database). A leader lease
+# in Postgres elects one replica to run rollups, pruning, mail, Search
+# Console/Polar syncs and anomaly alerts; the other takes over within ~30s
+# if the leader dies. Put both ports behind your usual load balancer.
+
+services:
+  postgres:
+    image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    restart: unless-stopped
+    volumes:
+      - pgdata:/var/lib/postgresql
+    environment:
+      POSTGRES_USER: umago
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in your environment or .env}
+      POSTGRES_DB: umago
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umago -d umago"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  umago-a: &umago
+    build:
+      context: ./server
+    image: ghcr.io/philippdormann/umago:latest
+    restart: unless-stopped
+    ports:
+      - "8082:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &umago-env
+      UMAGO_DATABASE_URL: postgres://umago:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in your environment or .env}@postgres:5432/umago?sslmode=disable
+      UMAGO_ADMIN_USER: ${UMAGO_ADMIN_USER:?set UMAGO_ADMIN_USER in your environment or .env}
+      UMAGO_ADMIN_PASSWORD: ${UMAGO_ADMIN_PASSWORD:?set UMAGO_ADMIN_PASSWORD (8+ chars, not a known default) in your environment or .env}
+      UMAGO_LOG_LEVEL: ${UMAGO_LOG_LEVEL:-info}
+      UMAGO_RETENTION_DAYS: ${UMAGO_RETENTION_DAYS:-7}
+      UMAGO_MCP_TOKEN: ${UMAGO_MCP_TOKEN:-}
+      UMAGO_SCRIPT_NAMES: ${UMAGO_SCRIPT_NAMES:-}
+      UMAGO_GOOGLE_CLIENT_ID: ${UMAGO_GOOGLE_CLIENT_ID:-}
+      UMAGO_GOOGLE_CLIENT_SECRET: ${UMAGO_GOOGLE_CLIENT_SECRET:-}
+      UMAGO_ENCRYPTION_KEY: ${UMAGO_ENCRYPTION_KEY:?set UMAGO_ENCRYPTION_KEY (openssl rand -base64 32) - required to store integration secrets}
+      UMAGO_TRUST_PROXY: ${UMAGO_TRUST_PROXY:-true}
+      UMAGO_SECURE_COOKIES: ${UMAGO_SECURE_COOKIES:-}
+      UMAGO_METRICS_TOKEN: ${UMAGO_METRICS_TOKEN:-}
+      UMAGO_LEADER_ELECTION: "true"
+      UMAGO_INSTANCE_ID: umago-a
+      UMAGO_BASE_URL: ${UMAGO_BASE_URL:-}
+      UMAGO_WEBAUTHN_RP_ID: ${UMAGO_WEBAUTHN_RP_ID:-}
+      UMAGO_WEBAUTHN_ORIGINS: ${UMAGO_WEBAUTHN_ORIGINS:-}
+      UMAGO_OIDC_ISSUER_URL: ${UMAGO_OIDC_ISSUER_URL:-}
+      UMAGO_OIDC_CLIENT_ID: ${UMAGO_OIDC_CLIENT_ID:-}
+      UMAGO_OIDC_CLIENT_SECRET: ${UMAGO_OIDC_CLIENT_SECRET:-}
+      UMAGO_OIDC_REDIRECT_URL: ${UMAGO_OIDC_REDIRECT_URL:-}
+      UMAGO_SMTP_HOST: ${UMAGO_SMTP_HOST:-}
+      UMAGO_SMTP_PORT: ${UMAGO_SMTP_PORT:-}
+      UMAGO_SMTP_USER: ${UMAGO_SMTP_USER:-}
+      UMAGO_SMTP_PASSWORD: ${UMAGO_SMTP_PASSWORD:-}
+      UMAGO_SMTP_FROM: ${UMAGO_SMTP_FROM:-}
+      UMAGO_SMTP_TLS: ${UMAGO_SMTP_TLS:-}
+      UMAGO_REPORT_TIMEZONE: ${UMAGO_REPORT_TIMEZONE:-}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/readyz || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  umago-b:
+    <<: *umago
+    ports:
+      - "8083:8080"
+    environment:
+      <<: *umago-env
+      UMAGO_INSTANCE_ID: umago-b
+
+volumes:
+  pgdata:

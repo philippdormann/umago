@@ -124,6 +124,8 @@ Per site:
 - **Sessions**: recent visits with length, pages, events and entry → exit.
 - **Web vitals**: LCP/INP/CLS/FCP/TTFB percentiles and slowest paths, once the snippet runs with `data-performance`.
 - **Funnels**: saved page/event step sequences with per-step conversion, evaluated from raw events.
+- **Goals**: saved conversions (a custom event or a page) evaluated over the current range with conversions, converting visitors and conversion rate — in the dashboard, email reports, MCP and as notification triggers.
+- **Anomalies**: yesterday (or the last complete hour) compared with the median of the same slot over previous weeks, per total and top breakdown keys. Breaches beyond your thresholds fire notification rules and pin an explanation annotation on the chart. Set one up with an `anomaly` notification trigger (direction up/down/both, minimum deviation and materiality floor).
 - **Journeys**: the paths visits actually take: top page sequences with share of visits, top pages per step, and top step-to-step flows. Pick 2-7 steps per visit and optionally keep only visits starting at one entry page. Reads raw events, so it reaches back exactly as far as retention.
 - **Live**: a 3D globe of visitors from the last five minutes, dots sized by count, arcs flowing from each country to your home country, refreshed every five seconds. Switch to the range map for the whole window.
 - **Settings** per site: name, domain, default date range, accent colour, home country, owning team, refetch favicon, short links and pixels, public share links, outbound notification rules, and data reset. The default range is the one the dashboard opens on, and the accent replaces the account-wide colour while you are looking at that site.
@@ -214,9 +216,19 @@ Reports run on the same minute tick as rollup rebuilds. `UMAGO_SMTP_TLS=none` on
 
 ## Access
 
-Set `UMAGO_ADMIN_USER` and `UMAGO_ADMIN_PASSWORD` and the UI shows a sign-in screen; that login becomes the first admin account. Admins invite members (site managers) and viewers (read-only) in **Settings → Users**, group them in **Teams**, and pin sites to a team from the site's settings. Sessions last 30 days, survive restarts, and are invalidated when the password changes. TOTP two-factor lives in **Settings → Security**. Leave both env vars unset and everything is open. Only do that behind your own proxy, Tailscale or VPN.
+Set `UMAGO_ADMIN_USER` and `UMAGO_ADMIN_PASSWORD` and the UI shows a sign-in screen; that login becomes the first admin account. Without them the server refuses to start unless `UMAGO_ALLOW_OPEN=true` is set explicitly, and well-known default passwords are refused. Admins invite members (site managers) and viewers (read-only) in **Settings → Users**, group them in **Teams**, and pin sites to a team from the site's settings. Sessions last 30 days, survive restarts, and are invalidated when the password changes. TOTP two-factor lives in **Settings → Security**, alongside passkeys and session management (list and revoke your sessions, sign out other devices).
+
+**Passkeys.** Any signed-in user can register a passkey (Touch ID/Face ID/security key) under Settings → Security → Access and then sign in passwordlessly — a passkey sign-in satisfies the TOTP step. The RP id defaults to the request host; pin it with `UMAGO_WEBAUTHN_RP_ID`/`UMAGO_WEBAUTHN_ORIGINS` (or `UMAGO_BASE_URL`) when replicas sit behind a load balancer.
+
+**SSO (OIDC).** Set `UMAGO_OIDC_ISSUER_URL`, `UMAGO_OIDC_CLIENT_ID` and `UMAGO_OIDC_CLIENT_SECRET` (redirect URI `<your-base>/api/v1/auth/oidc/callback`, PKCE S256, RS256 ID tokens verified against the IdP JWKS). First SSO sign-in links by subject, then by verified email, else creates an account (`UMAGO_OIDC_AUTO_CREATE_USER`, default role `UMAGO_OIDC_DEFAULT_ROLE=viewer`). IdP groups (`UMAGO_OIDC_GROUP_CLAIM`, default `groups`) map via `UMAGO_OIDC_ADMIN_GROUPS`/`UMAGO_OIDC_MEMBER_GROUPS`; `UMAGO_OIDC_SYNC_TEAMS=true` also joins same-named teams. The login page shows SSO/passkey buttons only when configured (`GET /api/v1/auth/providers`).
+
+**Permissions.** Global roles (admin/member/viewer), team roles (owner/manager/member/viewer) and per-site direct grants (read/write/admin, Site settings → Site access) compose: global admin > site grant > team role. API keys carry scopes `read`, `write`, `admin` (admin endpoints) and `metrics` (`/metrics`); MCP tokens stay read-only analytics. `GET /api/v1/permissions` returns your effective capabilities. Admins can disable accounts (immediately revoking their sessions) from Settings → Users.
+
+Both admin env vars left unset refuses to start: set `UMAGO_ALLOW_OPEN=true` to explicitly run open (only do that behind your own proxy, Tailscale or VPN). Well-known default passwords are refused at boot.
 
 **Sharing.** Each site's settings can mint read-only dashboard URLs (`/share/…`) showing traffic with no login and no settings. A link can be password protected (the password is checked once per device and kept in an HttpOnly cookie) or locked to a saved segment, so viewers see only matching visitors and cannot change the filter. Revoking the link kills it.
+
+**Visitor badge.** Every site gets a public shields-style badge at `/badge/<domain-or-id>.svg` (SVG or `.json`; `?range=7d|30d|90d`, `?metric=pageviews|live`, `?label=…`, `?color=#hex`, `?theme=for-the-badge`). It shows aggregate counts only, is cached from rollups, and can be turned off per site (Site settings → Visitor badge): `[![visitors](https://umago.example.com/badge/example.com.svg?range=30d)](https://umago.example.com)`.
 
 Add `?header=0` to a share URL for a wallboard iframe with no site header or range picker, or `?widget=1` for a small live-visitor widget that refreshes once a minute. Both honour the password and segment lock; the site settings can copy ready-made iframe snippets for each.
 
@@ -236,6 +248,8 @@ Umago speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `/
 | `vitals` | Web Vitals percentiles and slowest paths, when the site reports them |
 | `annotations` | Notes pinned to moments on a site's chart: timestamp, optional text and marker colour |
 | `search_terms` | Google search queries from Search Console with clicks, impressions and position, for connected sites |
+| `goals` | Saved goal conversions over a range: conversions, converting visitors, conversion rate |
+| `anomalies` | Abnormal traffic vs the same slot in previous weeks (daily/hourly, totals + top keys) |
 | `revenue` | Polar revenue: totals, series, revenue per visitor, attributed versus unattributed orders, and revenue by first-touch referrer, source, campaign, landing page, country and product |
 
 Ranges are `90m` (minute buckets), `24h`, `48h`, `7d`, `30d`, `90d`, `180d`; words like `week` and `month` are accepted. Custom date windows work through the dashboard and API (`range=custom&from=…&to=…`, dates or RFC 3339 timestamps), as do custom comparison windows (`compare=custom&compare_from=…&compare_to=…`). The `annotations` tool accepts the same ranges, or explicit `from`/`to` dates. Sites resolve by id, name, domain or a fuzzy match. `filters` is a map of dimension to key, such as `{"ref": "google.com", "country": "GB"}`; `site_stats` and `breakdown` also take `conditions`, a list of `{dim, op, values}` clauses with `is`, `is_not`, `contains` and `not_contains` and several values per dimension (combined with AND, mixed with `filters`). Filtered answers come from raw events and say so when the range was cut to the retention window. The server instructions explain how revenue attribution is collected and why the unattributed bucket exists, so the agent does not mistake pre-attribution orders for direct sales.
@@ -337,9 +351,23 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | GET/PUT/DELETE | `/api/v1/sites/:id/polar` | admin | Polar status / connect `{access_token?, server?, product_ids?, webhook_secret?}` / disconnect |
 | POST | `/api/v1/sites/:id/polar/sync` | admin | Reconcile Polar orders now |
 | GET | `/api/v1/sites/:id/revenue?range=` | admin | Polar revenue: totals, series, breakdowns |
+| GET | `/sites/:id/goals` (?range= evaluates) | admin | List/create goals; `GET /goals/{gid}/stats`, `PUT/DELETE /goals/{gid}` |
+| GET | `/sites/:id/anomalies?window=daily\|hourly` | admin | Anomaly detections vs previous weeks |
+| POST | `/sites/:id/anomalies/check` | admin (leader) | Run anomaly alert rules now (409 when not leader) |
+| GET/POST | `/sites/:id/grants` · DELETE `/sites/:id/grants/:uid` | site admin | Per-site user permissions (read/write/admin) |
+| GET | `/api/v1/auth/providers` | none | Enabled login providers (OIDC/passkeys) for the login page |
+| POST | `/api/v1/auth/webauthn/login/begin\|finish` | none | Passkey sign-in ceremony |
+| POST/GET/DELETE | `/api/v1/auth/webauthn/register/*`, `/credentials` | admin | Manage my passkeys |
+| GET/POST | `/api/v1/auth/oidc/login\|callback` | none | OIDC SSO (redirect flow) |
+| GET/DELETE | `/api/v1/auth/sessions` · POST `.../revoke-all` | admin | My sessions: list, revoke |
+| GET | `/api/v1/permissions` | admin | My effective permissions + site grants |
+| GET | `/api/v1/audit` | admin | Audit log (mutating admin calls) |
+| GET | `/badge/{slug}.svg\|json` | none | Public visitor badge (aggregate counts; per-site opt-out) |
+| GET | `/healthz` · `/readyz` · `/health` | none | Liveness / readiness / legacy health |
+| GET | `/metrics` | metrics token/admin/metrics key | Prometheus text metrics |
 | POST | `/mcp` | token or admin | Read-only [MCP](#mcp-for-ai-agents) endpoint |
 
-**Admin auth.** Set `UMAGO_ADMIN_USER` and `UMAGO_ADMIN_PASSWORD` and the UI shows a sign-in screen; that login becomes the first admin account, with TOTP two-factor available in Settings. Admin endpoints then need the session cookie it sets (`POST /api/v1/auth/login`, plus `POST /api/v1/auth/2fa/verify` for 2FA accounts) or HTTP Basic credentials (`curl -u user:pass …`, unavailable to 2FA accounts). Sessions last 30 days, survive restarts, and are invalidated when the password changes. Leave both unset and everything is open. Only do that behind your own proxy, Tailscale or VPN.
+**Admin auth.** Set `UMAGO_ADMIN_USER` and `UMAGO_ADMIN_PASSWORD` and the UI shows a sign-in screen; that login becomes the first admin account, with TOTP two-factor available in Settings. Admin endpoints then need the session cookie it sets (`POST /api/v1/auth/login`, plus `POST /api/v1/auth/2fa/verify` for 2FA accounts) or HTTP Basic credentials (`curl -u user:pass …`, unavailable to 2FA accounts). Sessions last 30 days, survive restarts, and are invalidated when the password changes. Leave both unset and the server refuses to start; set `UMAGO_ALLOW_OPEN=true` to explicitly run open, only behind your own proxy, Tailscale or VPN.
 
 **API tokens** (`umago_tok_…`) are minted in Settings, stored as hashes, and accepted for `/mcp` and every `GET` admin endpoint. They get `403 read_only` on anything that writes. **API keys** (`umago_key_…`) are full-access: they may write, honour a `read` scope that limits them to `GET`, and rotate in place.
 
@@ -361,7 +389,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_MCP_TOKEN` | | Optional fixed bearer token for the [MCP endpoint](#mcp-for-ai-agents); 16+ characters. Tokens minted in Settings work without it |
 | `UMAGO_GOOGLE_CLIENT_ID` | | OAuth client for [Google Search Console](#google-search-terms); set together with the secret |
 | `UMAGO_GOOGLE_CLIENT_SECRET` | | |
-| `UMAGO_ENCRYPTION_KEY` | | 32-byte key (base64 or 64 hex characters, e.g. `openssl rand -base64 32`) that encrypts stored OAuth tokens at rest. Unset keeps the old plaintext storage; losing the key means reconnecting Google |
+| `UMAGO_ENCRYPTION_KEY` | | 32-byte key (base64 or 64 hex characters, e.g. `openssl rand -base64 32`) that encrypts stored secrets at rest. Required before storing Google/Polar/notification/MaxMind secrets — writes are refused without it; losing the key means reconnecting those integrations |
 | `UMAGO_SCRIPT_NAMES` | `umago.js` | Comma-separated top-level `.js` aliases the snippet is served from (e.g. `a.min.js,b.js`). First entry is canonical; every alias serves identical bytes and derives `/api/v1/collect` from its own URL |
 | `UMAGO_GEOIP_PATH` | | `.mmdb` file on disk, winning over the database stored from Settings. Either way lookups stay off unless the mode enables them |
 | `UMAGO_GEOIP_MODE` | `off` | Pins location detail to `off`, `country` or `city`; overrides Settings |
@@ -375,6 +403,15 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_SMTP_TLS` | `starttls` | `none` (trusted local relay only), `starttls` or `tls` (implicit TLS) |
 | `UMAGO_REPORT_TIMEZONE` | `UTC` | IANA zone that decides when weekly (Monday) and monthly (1st) reports are due and bounds their periods |
 | `UMAGO_NOTIFICATIONS_ALLOW_PRIVATE_TARGETS` | `false` | Allow notification webhooks to target loopback, private or link-local addresses (for a local relay or proxy) |
+| `UMAGO_ALLOW_OPEN` | `false` | Required to run with no admin login at all. Without it (and without admin credentials) the server refuses to start |
+| `UMAGO_METRICS_TOKEN` | | Bearer token gating `GET /metrics` (16+ characters). Empty disables token access; admin sessions and `metrics`-scoped keys still work |
+| `UMAGO_INSTANCE_ID` | random | Replica name recorded in the leader lease and `/readyz` |
+| `UMAGO_LEADER_ELECTION` | Postgres: `true`, SQLite: `false` | Run the single-leader lease for background work (multi-instance) |
+| `UMAGO_BASE_URL` | | Public origin, e.g. `https://umago.example.com`; pins OIDC redirect and passkey origin when proxy headers are untrusted |
+| `UMAGO_WEBAUTHN_RP_ID` / `UMAGO_WEBAUTHN_ORIGINS` | request host/origin | Passkey relying-party id and allowed origins (comma-separated) |
+| `UMAGO_OIDC_ISSUER_URL` + `UMAGO_OIDC_CLIENT_ID` + `UMAGO_OIDC_CLIENT_SECRET` | | OIDC SSO for dashboard login (all three together); redirect URI is `<base>/api/v1/auth/oidc/callback` |
+| `UMAGO_OIDC_DEFAULT_ROLE` / `UMAGO_OIDC_AUTO_CREATE_USER` / `UMAGO_OIDC_GROUP_CLAIM` | `viewer` / `true` / `groups` | Role for new SSO users, whether to auto-create accounts, and the groups claim |
+| `UMAGO_OIDC_ADMIN_GROUPS` / `UMAGO_OIDC_MEMBER_GROUPS` / `UMAGO_OIDC_SYNC_TEAMS` | | Comma-separated IdP groups mapped to admin/member roles; sync same-named team memberships |
 
 Umago reads the client IP from `X-Forwarded-For` (or `X-Real-IP`), which Traefik and most proxies set, unless `UMAGO_TRUST_PROXY=false`. The IP is only ever hashed.
 
@@ -411,6 +448,15 @@ Polar only knows what your checkout tells it. Add `data-attribution` to the snip
 ```
 
 When you create a Polar checkout, read `umago.attribution()` (it returns `{ r: referrer, l: landing URL, t: timestamp }` or `null`) and pass `attr_ref` and `attr_landing` in the checkout `metadata`. Umago normalises them with the same rules as page views, so "Revenue by source" agrees with "Sources". Orders placed before you wire this up count towards totals but show as unattributed.
+
+## High availability, metrics and health
+
+Umago runs as a set of replicas against one **Postgres** database (`docker-compose.ha.yml` starts two). Every replica serves the tracking snippet, collect/batch ingest and all reads — no sticky sessions are needed, because admin sessions, 2FA challenges and login throttling live in the database. A leader lease (`instance_leases`, renewed every 10s of a 30s TTL, advisory-locked migrations on boot) elects one replica to run rollups, pruning, email reports, Search Console/Polar syncs and rollup/anomaly alert checks; followers take over within one TTL if the leader dies. Each replica still writes its own ingested events. Set `UMAGO_LEADER_ELECTION=false` to force a single worker, and `UMAGO_INSTANCE_ID` to name a replica in logs. SQLite stays the single-instance option.
+
+- **Health**: `GET /health` (legacy, database ping), `GET /healthz` (liveness — process up, never touches the DB), `GET /readyz` (readiness — database, ingest writer and free disk, plus `leader` and `instance` fields; followers report ready).
+- **Metrics**: `GET /metrics` serves Prometheus text (`umago_http_requests_total{method,route,status}`, handler seconds, events written/dropped, ingest queue depth, rollup age, DB pool and size, disk-free, leader gauge, uptime). It is gated by `UMAGO_METRICS_TOKEN` (16+ chars, `Authorization: Bearer …`), an admin session, or an API key with the `metrics` scope; unconfigured it returns 404.
+- **Fail-closed by default**: the server refuses to start without `UMAGO_ADMIN_USER`/`UMAGO_ADMIN_PASSWORD` unless you explicitly set `UMAGO_ALLOW_OPEN=true`, and refuses well-known default passwords (`change-me-please`, `password`, …). Storing Google, Polar, notification-webhook or MaxMind secrets requires `UMAGO_ENCRYPTION_KEY`; without it those writes are refused instead of stored in plaintext.
+- **Audit log**: successful mutating admin calls are appended to `audit_events` (actor, action, target, site, redacted IP — never secret values). Admins read it at `GET /api/v1/audit`.
 
 ## Deploying with Coolify / Dokploy
 
