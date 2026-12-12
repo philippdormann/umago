@@ -73,9 +73,10 @@ func (s *Server) badgeData(r *http.Request) (badgeData, bool) {
 		if !stats.ValidRange(rng) || rng == "custom" {
 			rng = "30d"
 		}
-		// Freshen like the dashboard (throttled to one rebuild per 30s,
-		// leader-only) so a fresh badge is not a minute stale.
-		s.freshen(r.Context())
+		// No freshen here: this endpoint is unauthenticated and embedded
+		// in READMEs, so it must never trigger an all-sites rollup
+		// rebuild. The minute ticker plus the 300s cache below keep
+		// badges fresh enough.
 		from, to, _ := stats.Window(rng, now)
 		col := "visitors"
 		if metric == "pageviews" {
