@@ -72,6 +72,9 @@ type Order struct {
 type Store struct {
 	db  *database.DB
 	box *secret.Box
+	// RequireEncryption refuses Save when no box is configured (set by
+	// the server entrypoint), so tokens never land in plaintext.
+	RequireEncryption bool
 }
 
 // NewStore returns a Store. Pass a nil box when token encryption is not
@@ -131,6 +134,9 @@ func (s *Store) List(ctx context.Context) ([]Connection, error) {
 // access token and webhook secret are sealed with the store's key when
 // encryption is configured.
 func (s *Store) Save(ctx context.Context, c Connection) error {
+	if s.RequireEncryption && s.box == nil {
+		return fmt.Errorf("%w: UMAGO_ENCRYPTION_KEY is required before storing Polar credentials", ErrInvalid)
+	}
 	if c.ConnectedAt == "" {
 		c.ConnectedAt = ids.Now()
 	}

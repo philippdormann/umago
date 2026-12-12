@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/philippdormann/umago/server/internal/anomalies"
 	"github.com/philippdormann/umago/server/internal/events"
 	"github.com/philippdormann/umago/server/internal/netguard"
 )
@@ -34,11 +35,14 @@ const (
 // Message is the templated alert payload. Every field is safe to include:
 // site name, metric label, its value and a timestamp, never raw visitor data.
 type Message struct {
-	Site   string
-	Event  string
-	Metric string
-	Value  string
-	Time   string
+	Site      string
+	Event     string
+	Metric    string
+	Value     string
+	Time      string
+	Expected  string
+	Direction string
+	Dim       string
 }
 
 // Render fills the supported tokens. Unknown tokens are left alone; the body
@@ -53,6 +57,9 @@ func Render(tmpl string, m Message) string {
 		"{{metric}}", m.Metric,
 		"{{value}}", m.Value,
 		"{{time}}", m.Time,
+		"{{expected}}", m.Expected,
+		"{{direction}}", m.Direction,
+		"{{dim}}", m.Dim,
 	).Replace(tmpl)
 	if len(text) > maxMessageLen {
 		text = text[:maxMessageLen]
@@ -98,6 +105,11 @@ type Dispatcher struct {
 	Retries             int
 	Backoff             time.Duration
 	Workers             int
+	// Detector evaluates anomaly rules in CheckAnomalies; nil disables
+	// anomaly alerts (tests that wire no detector).
+	Detector *anomalies.Detector
+	// Annotate, when set, pins a chart annotation for each fired anomaly.
+	Annotate func(ctx context.Context, siteID string, at time.Time, text, color string)
 
 	candidates chan Candidate
 	outgoing   chan delivery
@@ -336,12 +348,15 @@ type telegramPayload struct {
 }
 
 type webhookPayload struct {
-	Site   string `json:"site"`
-	Event  string `json:"event,omitempty"`
-	Metric string `json:"metric"`
-	Value  string `json:"value"`
-	Time   string `json:"time"`
-	Text   string `json:"text"`
+	Site      string `json:"site"`
+	Event     string `json:"event,omitempty"`
+	Metric    string `json:"metric"`
+	Value     string `json:"value"`
+	Time      string `json:"time"`
+	Text      string `json:"text"`
+	Expected  string `json:"expected,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	Dim       string `json:"dim,omitempty"`
 }
 
 // payloadFor builds the destination and JSON body for one channel.
@@ -364,7 +379,7 @@ func payloadFor(rule Rule, msg Message, text string) (string, []byte, error) {
 		target = strings.TrimRight(base, "/") + "/bot" + rule.Token + "/sendMessage"
 		body = telegramPayload{ChatID: rule.ChatID, Text: text}
 	case ChannelWebhook:
-		body = webhookPayload{Site: msg.Site, Event: msg.Event, Metric: msg.Metric, Value: msg.Value, Time: msg.Time, Text: text}
+		body = webhookPayload{Site: msg.Site, Event: msg.Event, Metric: msg.Metric, Value: msg.Value, Time: msg.Time, Text: text, Expected: msg.Expected, Direction: msg.Direction, Dim: msg.Dim}
 	default:
 		return "", nil, fmt.Errorf("%w: unknown channel %q", ErrInvalid, rule.Channel)
 	}
@@ -487,6 +502,82 @@ func (d *Dispatcher) CheckRollups(ctx context.Context, now time.Time) error {
 			"target_hash", r.TargetHash, "metric", r.Metric, "value", value, "period", current)
 		d.enqueue(delivery{rule: r, msg: Message{
 			Site: r.SiteName, Metric: r.Metric, Value: strconv.Itoa(value), Time: current,
+		}})
+	}
+	return nil
+}
+
+// CheckAnomalies evaluates every enabled anomaly rule against yesterday
+// (daily) or the last complete hour (hourly), comparing with the median
+// of the same slot over previous weeks. A breach claims the period once,
+// pins a chart annotation, and queues one alert. Leader-only: callers
+// gate on leadership so replicas never double-fire.
+func (d *Dispatcher) CheckAnomalies(ctx context.Context, now time.Time) error {
+	if d.Detector == nil {
+		return nil
+	}
+	rules, err := d.Store.AllAnomalies(ctx)
+	if err != nil {
+		return err
+	}
+	now = now.UTC()
+	for _, r := range rules {
+		var det anomalies.Detection
+		var ok bool
+		var derr error
+		if r.Window == WindowDaily {
+			day := now.Truncate(24*time.Hour).AddDate(0, 0, -1)
+			det, ok, derr = d.Detector.DetectDaily(ctx, r.SiteID, r.Metric, r.Dim, r.DimKey, day)
+		} else {
+			hour := now.Truncate(time.Hour).Add(-time.Hour)
+			det, ok, derr = d.Detector.DetectHourly(ctx, r.SiteID, r.Metric, hour)
+		}
+		if derr != nil {
+			d.Log.Warn("notification.anomaly_detect_failed", "rule", r.ID, "error", derr.Error())
+			continue
+		}
+		if !ok {
+			continue
+		}
+		direction := r.Direction
+		if direction == "" {
+			direction = DirectionBoth
+		}
+		minExpected := float64(r.Threshold)
+		if !anomalies.Breach(det, minExpected, float64(r.SpikePercent), direction) {
+			continue
+		}
+		claimed, err := d.Store.MarkFired(ctx, r.ID, det.At)
+		if err != nil {
+			d.Log.Warn("notification.mark_fired_failed", "rule", r.ID, "error", err.Error())
+			continue
+		}
+		if !claimed {
+			continue
+		}
+		dimLabel := det.Dim
+		if det.DimKey != "" {
+			dimLabel = det.Dim + "=" + det.DimKey
+		}
+		value := fmt.Sprintf("%d", int(det.Actual))
+		expected := fmt.Sprintf("%d", int(det.Expected))
+		text := fmt.Sprintf("Anomaly: %s %s %s at %s (expected %s, %+.0f%%)",
+			det.Metric, dimLabel, value, det.At, expected, det.DeviationPercent)
+		d.Log.Info("notification.anomaly_fired", "rule", r.ID, "channel", r.Channel,
+			"target_hash", r.TargetHash, "metric", det.Metric, "value", det.Actual, "expected", det.Expected, "period", det.At)
+		if d.Annotate != nil {
+			at, perr := time.Parse("2006-01-02", det.At)
+			if perr != nil {
+				at, _ = time.Parse("2006-01-02T15", det.At)
+			}
+			if at.IsZero() {
+				at = now
+			}
+			d.Annotate(ctx, r.SiteID, at, text, "#e11d48")
+		}
+		d.enqueue(delivery{rule: r, msg: Message{
+			Site: r.SiteName, Metric: det.Metric, Value: value, Time: det.At,
+			Expected: expected, Direction: det.Direction, Dim: dimLabel,
 		}})
 	}
 	return nil

@@ -34,6 +34,7 @@ import (
 
 	"github.com/philippdormann/umago/server/internal/database"
 	"github.com/philippdormann/umago/server/internal/ids"
+	"github.com/philippdormann/umago/server/internal/secret"
 )
 
 // Modes: how much location to resolve. Off is the default.
@@ -102,6 +103,9 @@ type Store struct {
 	SourceSet bool
 	// EnvKey (UMAGO_MAXMIND_LICENSE_KEY) wins over the stored key.
 	EnvKey string
+	// Box seals the stored MaxMind key at rest; nil stores plaintext
+	// (legacy rows keep reading either way).
+	Box *secret.Box
 
 	// DownloadBase overrides the download hosts (tests).
 	DownloadBaseDBIP    string
@@ -145,6 +149,11 @@ func (s *Store) readRow(ctx context.Context) (row, error) {
 	}
 	if err != nil {
 		return row{}, err
+	}
+	if plain, oerr := s.Box.Open(r.key); oerr == nil {
+		r.key = plain
+	} else {
+		return row{}, oerr
 	}
 	r.hasData = len(data) > 0
 	return r, nil
@@ -242,9 +251,13 @@ func (s *Store) Apply(ctx context.Context, p Patch) (Config, error) {
 		}
 		r.key = k
 	}
+	sealedKey, err := s.Box.Seal(r.key)
+	if err != nil {
+		return Config{}, fmt.Errorf("seal MaxMind key: %w", err)
+	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO geoip (id, mode, source, maxmind_key, updated_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, source = excluded.source, maxmind_key = excluded.maxmind_key, updated_at = excluded.updated_at`,
-		rowID, r.mode, r.source, r.key, ids.Now()); err != nil {
+		rowID, r.mode, r.source, sealedKey, ids.Now()); err != nil {
 		return Config{}, err
 	}
 	if err := s.reload(ctx); err != nil {
