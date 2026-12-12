@@ -72,14 +72,20 @@ func Run(ctx context.Context, db *database.DB, log *slog.Logger, now time.Time) 
 	}
 	rows.Close()
 	today := now.UTC().Truncate(24 * time.Hour)
+	var firstErr error
 	for _, id := range siteIDs {
 		for _, day := range []time.Time{today.AddDate(0, 0, -1), today} {
 			if err := Day(ctx, db, id, day); err != nil {
 				log.Error("rollup.failed", "site", id, "day", day.Format("2006-01-02"), "error", err.Error())
+				if firstErr == nil {
+					firstErr = err
+				}
 			}
 		}
 	}
-	return nil
+	// Surface the failure: callers stamp lastRoll / answer 204 on
+	// success, and a fully failed rebuild must not look fresh.
+	return firstErr
 }
 
 // Prune deletes hourly, daily and visit rollups older than days. Raw events

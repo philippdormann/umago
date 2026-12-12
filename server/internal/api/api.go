@@ -1480,6 +1480,15 @@ func (s *Server) rollupNow(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	if !s.isLeader() {
+		// Follower: its events are durable now; the leader rebuilds
+		// rollups on its minute tick. Running a duplicate rebuild here
+		// would only contend with the leader's.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	s.rollMu.Lock()
+	defer s.rollMu.Unlock()
 	if err := rollup.Run(r.Context(), s.DB, s.Log, s.Now()); err != nil {
 		s.fail(w, err)
 		return

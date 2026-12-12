@@ -296,8 +296,11 @@ func run() error {
 	_ = httpServer.Shutdown(shutdownCtx)
 	stop()
 	writer.Wait()
-	// Final rollup so nothing written in the last minutes is lost to the UI.
-	_ = rollup.Run(context.Background(), db, log, time.Now())
+	// Final rollup so nothing written in the last minutes is lost to the
+	// UI. Followers skip it: the leader rebuilds from the shared store.
+	if lease == nil || lease.IsLeader() {
+		_ = rollup.Run(context.Background(), db, log, time.Now())
+	}
 	notifier.Wait()
 	return nil
 }
