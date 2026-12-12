@@ -11,11 +11,57 @@ import (
 	"github.com/philippdormann/umago/server/internal/ids"
 )
 
-// Scopes for full-access API keys.
+// Scopes for full-access API keys. readWrite is the legacy default and
+// stays valid; admin additionally unlocks global-admin endpoints and
+// metrics adds /metrics access.
 const (
 	ScopeReadWrite = "read,write"
 	ScopeRead      = "read"
+	ScopeAdmin     = "read,write,admin"
+	ScopeMetrics   = "metrics"
 )
+
+// ScopeHas reports whether a stored scope string contains scope. Legacy
+// values ("read,write", "read") work unchanged.
+func ScopeHas(scopes, scope string) bool {
+	for _, p := range strings.Split(scopes, ",") {
+		if strings.TrimSpace(p) == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// HasScope reports whether k carries scope.
+func (k APIKey) HasScope(scope string) bool { return ScopeHas(k.Scopes, scope) }
+
+// normaliseScopes canonicalises a requested scope list: unknown tokens
+// are dropped, admin implies write (and read), metrics stands alone.
+func normaliseScopes(in string) string {
+	set := map[string]bool{}
+	for _, p := range strings.Split(in, ",") {
+		switch strings.TrimSpace(strings.ToLower(p)) {
+		case "read", "write", "admin", "metrics":
+			set[strings.TrimSpace(strings.ToLower(p))] = true
+		}
+	}
+	if len(set) == 0 {
+		return ScopeReadWrite
+	}
+	if set["admin"] {
+		set["read"], set["write"] = true, true
+	}
+	if set["write"] {
+		set["read"] = true
+	}
+	var out []string
+	for _, s := range []string{"read", "write", "admin", "metrics"} {
+		if set[s] {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, ",")
+}
 
 // Prefix every minted API key starts with.
 const KeyPrefix = "umago_key_"
@@ -54,9 +100,7 @@ func (s *KeyStore) Create(ctx context.Context, name, scopes string) (APIKey, str
 	if len(name) > 60 {
 		return APIKey{}, "", fmt.Errorf("%w: name must be 60 characters or fewer", ErrInvalid)
 	}
-	if scopes != ScopeRead {
-		scopes = ScopeReadWrite
-	}
+	scopes = normaliseScopes(scopes)
 	raw := KeyPrefix + ids.Random(20)
 	k := APIKey{ID: ids.New("key"), Name: name, Prefix: raw[:len(KeyPrefix)+6], Scopes: scopes, CreatedAt: ids.Now()}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO api_keys (id, name, key_hash, prefix, scopes, created_at) VALUES (?,?,?,?,?,?)`,

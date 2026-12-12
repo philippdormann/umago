@@ -47,8 +47,11 @@ var ErrInvalid = errors.New("invalid")
 type User struct {
 	ID          string `json:"id"`
 	Username    string `json:"username"`
+	Email       string `json:"email,omitempty"`
 	Role        string `json:"role"`
 	TOTPEnabled bool   `json:"totp_enabled"`
+	Disabled    bool   `json:"disabled,omitempty"`
+	LastLoginAt string `json:"last_login_at,omitempty"`
 	CreatedAt   string `json:"created_at"`
 }
 
@@ -139,29 +142,32 @@ func (s *Store) Create(ctx context.Context, username, password, role string) (Us
 	return u, nil
 }
 
+const userCols = `id, username, role, totp_enabled, created_at, email, disabled, last_login_at`
+
+func scanUser(row interface{ Scan(...any) error }) (User, error) {
+	var u User
+	var totp, disabled int
+	err := row.Scan(&u.ID, &u.Username, &u.Role, &totp, &u.CreatedAt, &u.Email, &disabled, &u.LastLoginAt)
+	u.TOTPEnabled = totp == 1
+	u.Disabled = disabled != 0
+	return u, err
+}
+
 // Get returns one user.
 func (s *Store) Get(ctx context.Context, id string) (User, error) {
-	var u User
-	var totp int
-	err := s.db.QueryRowContext(ctx, `SELECT id, username, role, totp_enabled, created_at FROM users WHERE id = ?`, id).
-		Scan(&u.ID, &u.Username, &u.Role, &totp, &u.CreatedAt)
+	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
 	if err != nil {
 		return User{}, ErrNotFound
 	}
-	u.TOTPEnabled = totp == 1
 	return u, nil
 }
 
 // GetByUsername returns one user by name.
 func (s *Store) GetByUsername(ctx context.Context, username string) (User, error) {
-	var u User
-	var totp int
-	err := s.db.QueryRowContext(ctx, `SELECT id, username, role, totp_enabled, created_at FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.Role, &totp, &u.CreatedAt)
+	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE username = ?`, username))
 	if err != nil {
 		return User{}, ErrNotFound
 	}
-	u.TOTPEnabled = totp == 1
 	return u, nil
 }
 
@@ -176,19 +182,17 @@ func (s *Store) PassHash(ctx context.Context, id string) (string, error) {
 
 // List returns every user.
 func (s *Store) List(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, username, role, totp_enabled, created_at FROM users ORDER BY created_at`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+userCols+` FROM users ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []User{}
 	for rows.Next() {
-		var u User
-		var totp int
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &totp, &u.CreatedAt); err != nil {
+		u, err := scanUser(rows)
+		if err != nil {
 			return nil, err
 		}
-		u.TOTPEnabled = totp == 1
 		out = append(out, u)
 	}
 	return out, rows.Err()
@@ -249,8 +253,11 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	defer tx.Rollback()
 	for _, q := range []string{
 		`DELETE FROM team_members WHERE user_id = ?`,
+		`DELETE FROM site_grants WHERE user_id = ?`,
+		`DELETE FROM webauthn_credentials WHERE user_id = ?`,
 		`DELETE FROM backup_codes WHERE user_id = ?`,
 		`DELETE FROM sessions WHERE user_id = ?`,
+		`DELETE FROM pending_logins WHERE user_id = ?`,
 		`DELETE FROM users WHERE id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
@@ -421,11 +428,24 @@ func (s *Store) TeamRole(ctx context.Context, teamID, userID string) (string, er
 
 // ---- site access ----
 
-// SiteAccess reports whether a user may read or write a site. Global admins
-// bypass teams. Unowned sites are open to every signed-in user.
+// SiteAccess reports whether a user may read or write a site. Precedence:
+// global admin, then a direct per-site grant, then the owning team's
+// role, then (for unowned sites) the signed-in default.
 func (s *Store) SiteAccess(ctx context.Context, userID, globalRole, siteID string) (read, write bool, err error) {
 	if globalRole == RoleAdmin {
 		return true, true, nil
+	}
+	if userID != "" {
+		grant, gerr := s.GrantRole(ctx, siteID, userID)
+		if gerr != nil {
+			return false, false, gerr
+		}
+		switch grant {
+		case GrantRead:
+			return true, false, nil
+		case GrantWrite, GrantAdmin:
+			return true, true, nil
+		}
 	}
 	var team string
 	if err := s.db.QueryRowContext(ctx, `SELECT owner_team_id FROM sites WHERE id = ?`, siteID).Scan(&team); err != nil {

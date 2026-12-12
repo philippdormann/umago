@@ -80,6 +80,9 @@ const dummyPasswordHash = "$2a$10$g7iG7M3M5fPQLTBdZ8tYbOUxdNMet3RSbS6IYWJIq0p1LF
 func NewAdmin(username, password string, store *SessionStore) *Admin {
 	a := &Admin{sessions: map[string]cachedSession{}, pending: map[string]pendingLogin{}, now: time.Now, store: store}
 	a.limiter = newLoginLimiter(func() time.Time { return a.now() })
+	if store != nil && store.db != nil {
+		a.limiter.db = store.db
+	}
 	if username != "" && password != "" {
 		a.enabled = true
 		a.username = username
@@ -123,7 +126,7 @@ func (a *Admin) checkUser(ctx context.Context, username, password string) (users
 		return users.User{}, "", false
 	}
 	u, err := a.users.GetByUsername(ctx, username)
-	if err != nil {
+	if err != nil || u.Disabled {
 		users.CheckPassword(dummyPasswordHash, password)
 		a.limiter.Fail(key)
 		return users.User{}, "", false
@@ -145,12 +148,12 @@ func (a *Admin) Login(ctx context.Context, username, password string) (string, b
 		if !ok || u.TOTPEnabled {
 			return "", false
 		}
-		return a.newSession(ctx, u.ID, h, u.Username, u.Role, false), true
+		return a.newSession(ctx, u.ID, h, u.Username, u.Role, false, "password"), true
 	}
 	if !a.Check(username, password) {
 		return "", false
 	}
-	return a.newSession(ctx, "", a.password, a.username, users.RoleAdmin, true), true
+	return a.newSession(ctx, "", a.password, a.username, users.RoleAdmin, true, "password"), true
 }
 
 // StartLogin verifies credentials. It returns a session token directly, or
@@ -165,23 +168,39 @@ func (a *Admin) StartLogin(ctx context.Context, username, password string) (tok 
 		return "", false, false
 	}
 	if !u.TOTPEnabled {
-		return a.newSession(ctx, u.ID, h, u.Username, u.Role, false), false, true
+		return a.newSession(ctx, u.ID, h, u.Username, u.Role, false, "password"), false, true
 	}
 	p := "umago_2fa_" + ids.Random(20)
-	a.mu.Lock()
-	a.pending[p] = pendingLogin{userID: u.ID, pwHash: h, exp: a.now().Add(pendingTTL)}
-	a.mu.Unlock()
+	exp := a.now().Add(pendingTTL)
+	if a.store != nil {
+		// DB-backed so the verify call can land on any replica.
+		_ = a.store.SavePending(ctx, Hash(p), u.ID, h, exp)
+	} else {
+		a.mu.Lock()
+		a.pending[p] = pendingLogin{userID: u.ID, pwHash: h, exp: exp}
+		a.mu.Unlock()
+	}
 	return p, true, true
 }
 
 // FinishLogin redeems a 2FA challenge with a TOTP or backup code.
 func (a *Admin) FinishLogin(ctx context.Context, pending, code string) (string, bool) {
-	a.mu.Lock()
-	p, found := a.pending[pending]
-	if found {
-		delete(a.pending, pending)
+	var p pendingLogin
+	found := false
+	if a.store != nil {
+		uid, pwHash, exp, ok, err := a.store.TakePending(ctx, Hash(pending))
+		if err == nil && ok {
+			p, found = pendingLogin{userID: uid, pwHash: pwHash, exp: exp}, true
+		}
 	}
-	a.mu.Unlock()
+	if !found {
+		a.mu.Lock()
+		p, found = a.pending[pending]
+		if found {
+			delete(a.pending, pending)
+		}
+		a.mu.Unlock()
+	}
 	if !found || a.now().After(p.exp) {
 		return "", false
 	}
@@ -198,19 +217,122 @@ func (a *Admin) FinishLogin(ctx context.Context, pending, code string) (string, 
 		return "", false
 	}
 	a.limiter.Reset(key)
-	return a.newSession(ctx, u.ID, p.pwHash, u.Username, u.Role, false), true
+	return a.newSession(ctx, u.ID, p.pwHash, u.Username, u.Role, false, "password"), true
 }
 
-func (a *Admin) newSession(ctx context.Context, userID, pwHash, username, role string, envAdmin bool) string {
+func (a *Admin) newSession(ctx context.Context, userID, pwHash, username, role string, envAdmin bool, kind string) string {
 	tok := "umago_sess_" + ids.Random(20)
 	exp := a.now().Add(SessionTTL)
 	a.mu.Lock()
 	a.sessions[Hash(tok)] = cachedSession{exp: exp, userID: userID, username: username, role: role, envAdmin: envAdmin}
 	a.mu.Unlock()
 	if a.store != nil {
-		_ = a.store.Save(ctx, Hash(tok), pwHash, exp, userID)
+		_ = a.store.SaveWithMeta(ctx, Hash(tok), pwHash, exp, userID, kind, "", "")
+	}
+	if userID != "" && a.users != nil {
+		_ = a.users.TouchLogin(ctx, userID)
 	}
 	return tok
+}
+
+// NewSessionForUser mints a session for an already-authenticated user
+// (OIDC or passkey login). kind records how they authenticated.
+func (a *Admin) NewSessionForUser(ctx context.Context, userID, kind string) (string, bool) {
+	if a.users == nil || userID == "" {
+		return "", false
+	}
+	u, err := a.users.Get(ctx, userID)
+	if err != nil || u.Disabled {
+		return "", false
+	}
+	h, err := a.users.PassHash(ctx, userID)
+	if err != nil {
+		return "", false
+	}
+	return a.newSession(ctx, u.ID, h, u.Username, u.Role, false, kind), true
+}
+
+// NewSessionForUserRequest is NewSessionForUser with request metadata.
+func (a *Admin) NewSessionForUserRequest(ctx context.Context, r *http.Request, userID, kind string) (string, bool) {
+	if a.users == nil || userID == "" {
+		return "", false
+	}
+	u, err := a.users.Get(ctx, userID)
+	if err != nil || u.Disabled {
+		return "", false
+	}
+	h, err := a.users.PassHash(ctx, userID)
+	if err != nil {
+		return "", false
+	}
+	tok := "umago_sess_" + ids.Random(20)
+	exp := a.now().Add(SessionTTL)
+	a.mu.Lock()
+	a.sessions[Hash(tok)] = cachedSession{exp: exp, userID: u.ID, username: u.Username, role: u.Role}
+	a.mu.Unlock()
+	ip := ""
+	if r != nil {
+		ip = r.RemoteAddr
+		ua := r.UserAgent()
+		if a.store != nil {
+			_ = a.store.SaveWithMeta(ctx, Hash(tok), h, exp, u.ID, kind, ip, ua)
+		}
+	} else if a.store != nil {
+		_ = a.store.SaveWithMeta(ctx, Hash(tok), h, exp, u.ID, kind, "", "")
+	}
+	_ = a.users.TouchLogin(ctx, u.ID)
+	return tok, true
+}
+
+// SessionsForUser lists a user's stored sessions; current is the caller's
+// own token hash ("" when unknown).
+func (a *Admin) SessionsForUser(ctx context.Context, userID, currentHash string) ([]SessionInfo, error) {
+	if a.store == nil {
+		return []SessionInfo{}, nil
+	}
+	return a.store.ListForUser(ctx, userID, currentHash)
+}
+
+// RevokeUserSessions drops every session for userID across this replica's
+// cache and the shared store (the store is authoritative for other
+// replicas, whose caches expire on their next DB resolution — a revoked
+// row fails lookup there too).
+func (a *Admin) RevokeUserSessions(ctx context.Context, userID, keepToken string) error {
+	keepHash := ""
+	if keepToken != "" {
+		keepHash = Hash(keepToken)
+	}
+	a.mu.Lock()
+	for h, cs := range a.sessions {
+		if cs.userID == userID && h != keepHash {
+			delete(a.sessions, h)
+		}
+	}
+	a.mu.Unlock()
+	if a.store != nil {
+		return a.store.RevokeForUser(ctx, userID, keepHash)
+	}
+	return nil
+}
+
+// Store exposes the session store for handlers that need raw access.
+func (a *Admin) Store() *SessionStore { return a.store }
+
+// RevokeTokenHash revokes the session with the given stored hash when it
+// belongs to userID ("" userID matches env-admin sessions).
+func (a *Admin) RevokeTokenHash(ctx context.Context, userID, tokenHash string) bool {
+	if a.store == nil {
+		return false
+	}
+	_, owner, _, found, err := a.store.Lookup(ctx, tokenHash)
+	if err != nil || !found || owner != userID {
+		return false
+	}
+	a.mu.Lock()
+	delete(a.sessions, tokenHash)
+	a.mu.Unlock()
+	_ = a.store.Delete(ctx, tokenHash)
+	return true
 }
 
 // Logout revokes a session token.
@@ -248,7 +370,7 @@ func (a *Admin) Identity(ctx context.Context, token string) (Session, bool) {
 				return Session{}, false
 			}
 			u, err := a.users.Get(ctx, userID)
-			if err != nil {
+			if err != nil || u.Disabled {
 				return Session{}, false
 			}
 			cur, err := a.users.PassHash(ctx, userID)
@@ -299,7 +421,7 @@ func (a *Admin) RequestIdentity(r *http.Request) (Session, bool) {
 				return Session{}, false
 			}
 			h, err := a.users.PassHash(r.Context(), usr.ID)
-			if err != nil || !users.CheckPassword(h, p) || usr.TOTPEnabled {
+			if err != nil || !users.CheckPassword(h, p) || usr.TOTPEnabled || usr.Disabled {
 				return Session{}, false
 			}
 			return Session{UserID: usr.ID, Username: usr.Username, Role: usr.Role}, true
