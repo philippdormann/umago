@@ -219,18 +219,18 @@ func dayBehavior(ctx context.Context, tx *database.Tx, siteID, dayKey, from, to 
 		SELECT e.site_id, ?, e.name, ed.key, ed.sval, COUNT(*), COUNT(DISTINCT e.visitor), COUNT(DISTINCT NULLIF(e.distinct_id, ''))
 		FROM event_data ed JOIN events e ON e.id = ed.event_id
 		WHERE e.site_id = ? AND e.ts >= ? AND e.ts < ? AND e.kind = 'event'
-		GROUP BY e.name, ed.key, ed.sval ORDER BY COUNT(*) DESC, e.name, ed.key, ed.sval LIMIT ?`,
+		GROUP BY e.site_id, e.name, ed.key, ed.sval ORDER BY COUNT(*) DESC, e.name, ed.key, ed.sval LIMIT ?`,
 		dayKey, siteID, from, to, MaxBehaviorPropRows); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO daily_users (site_id, day, distinct_id, pageviews, events, visits)
-		SELECT site_id, ?, distinct_id,
+		SELECT ?, ?, distinct_id,
 			SUM(CASE WHEN kind = 'pageview' THEN 1 ELSE 0 END),
 			SUM(CASE WHEN kind = 'event' THEN 1 ELSE 0 END),
 			COUNT(DISTINCT NULLIF(visit_id, ''))
 		FROM events WHERE site_id = ? AND ts >= ? AND ts < ? AND distinct_id != ''
 		GROUP BY distinct_id ORDER BY COUNT(*) DESC, distinct_id LIMIT ?`,
-		dayKey, siteID, from, to, MaxBehaviorUserRows)
+		siteID, dayKey, siteID, from, to, MaxBehaviorUserRows)
 	return err
 }
 
@@ -242,12 +242,15 @@ func dayEntryExit(ctx context.Context, tx *database.Tx, siteID, dayKey, dim, fro
 	if dim == "exit" {
 		order = "m.ts DESC, m.id DESC"
 	}
+	// The site id is a bound parameter, not a selected column: Postgres
+	// rejects the correlated e.site_id reference unless it appears in
+	// the outer GROUP BY (SQLite is lenient here).
 	q := fmt.Sprintf(`INSERT INTO daily_stats (site_id, day, dim, key, pageviews, visitors)
-		SELECT site_id, ?, ?, path, COUNT(*), COUNT(DISTINCT visitor)
-		FROM events e WHERE site_id = ? AND ts >= ? AND ts < ? AND kind = 'pageview'
-		AND id = (SELECT m.id FROM events m WHERE m.site_id = e.site_id AND m.visit_id = e.visit_id AND m.kind = 'pageview' ORDER BY %s LIMIT 1)
-		GROUP BY site_id, path ORDER BY COUNT(*) DESC LIMIT ?`, order)
-	if _, err := tx.ExecContext(ctx, q, dayKey, dim, siteID, from, to, MaxKeysPerDim); err != nil {
+		SELECT ?, ?, ?, path, COUNT(*), COUNT(DISTINCT visitor)
+		FROM events e WHERE e.site_id = ? AND e.ts >= ? AND e.ts < ? AND e.kind = 'pageview'
+		AND e.id = (SELECT m.id FROM events m WHERE m.site_id = e.site_id AND m.visit_id = e.visit_id AND m.kind = 'pageview' ORDER BY %s LIMIT 1)
+		GROUP BY path ORDER BY COUNT(*) DESC LIMIT ?`, order)
+	if _, err := tx.ExecContext(ctx, q, siteID, dayKey, dim, siteID, from, to, MaxKeysPerDim); err != nil {
 		return err
 	}
 	q = fmt.Sprintf(`INSERT INTO daily_stats (site_id, day, dim, key, pageviews, visitors)
