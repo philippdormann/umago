@@ -58,6 +58,9 @@ func (s *Server) polarGet(w http.ResponseWriter, r *http.Request) {
 // polarConnect saves the token and settings. A PUT with a body, so
 // read-only tokens are already refused by adminAuth.
 func (s *Server) polarConnect(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSiteAdmin(w, r) {
+		return
+	}
 	st, err := s.Sites.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, err)
@@ -75,6 +78,9 @@ func (s *Server) polarConnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) polarDisconnect(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSiteAdmin(w, r) {
+		return
+	}
 	st, err := s.Sites.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, err)

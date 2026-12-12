@@ -118,6 +118,18 @@ func (s *Server) adminAuth(next http.HandlerFunc) http.Handler {
 	})
 }
 
+// requireSiteAdmin gates destructive per-site operations (site
+// delete/reset and integration connect/disconnect) behind site-admin
+// rights. adminAuth's read/write check alone would let any write-tier
+// member or write API key wipe a site they can merely edit.
+func (s *Server) requireSiteAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if !s.canAdminSite(r, r.PathValue("id")) {
+		writeError(w, http.StatusForbidden, "forbidden", "site admins only")
+		return false
+	}
+	return true
+}
+
 // requireAdmin gates global-admin endpoints (users, teams, keys, settings).
 // creatorLabel is the audit display name stored on created links and shares:
 // the signed-in username, the API key name, or "admin" when auth is off.

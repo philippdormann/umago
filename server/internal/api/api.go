@@ -1075,6 +1075,9 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSiteAdmin(w, r) {
+		return
+	}
 	id := r.PathValue("id")
 	if err := s.Sites.Delete(r.Context(), id); err != nil {
 		s.fail(w, err)

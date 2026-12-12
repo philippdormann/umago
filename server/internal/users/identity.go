@@ -30,18 +30,24 @@ func (s *Store) GetByOIDC(ctx context.Context, issuer, sub string) (User, bool) 
 }
 
 // FindOrCreateOIDC resolves an OIDC login to a local account. An existing
-// link wins; otherwise a user with the same email is linked; otherwise a
-// new account is created when autoCreate is set (username derived from the
-// email/name and de-duplicated). The returned bool reports creation.
-func (s *Store) FindOrCreateOIDC(ctx context.Context, issuer, sub, email, name, defaultRole string, autoCreate bool) (User, bool, error) {
+// link wins; otherwise a user with the same verified email is linked;
+// otherwise a new account is created when autoCreate is set (username
+// derived from the email/name and de-duplicated). The returned bool
+// reports creation. An unverified email claim never links (or fills) an
+// existing account: on IdPs where users can self-assert an email, that
+// would hand the victim's local account to whoever claims their address.
+func (s *Store) FindOrCreateOIDC(ctx context.Context, issuer, sub, email string, emailVerified bool, name, defaultRole string, autoCreate bool) (User, bool, error) {
 	if u, ok := s.GetByOIDC(ctx, issuer, sub); ok {
 		// Keep the profile fresh without stealing an updated role: only
-		// fill a blank email.
-		if u.Email == "" && email != "" {
+		// fill a blank email, and only from a verified claim.
+		if u.Email == "" && email != "" && emailVerified {
 			_, _ = s.db.ExecContext(ctx, `UPDATE users SET email = ? WHERE id = ?`, email, u.ID)
 			u.Email = email
 		}
 		return u, false, nil
+	}
+	if !emailVerified {
+		email = ""
 	}
 	if email != "" {
 		var u User

@@ -263,6 +263,9 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 
 // resetSite deletes a site's events and rollups but keeps the site itself.
 func (s *Server) resetSite(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSiteAdmin(w, r) {
+		return
+	}
 	id := r.PathValue("id")
 	if _, err := s.Sites.Get(r.Context(), id); err != nil {
 		s.fail(w, err)

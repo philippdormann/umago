@@ -348,7 +348,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	autoCreate := s.OIDCAutoCreate
-	u, created, err := s.Users.FindOrCreateOIDC(ctx, issuer, claims.Subject, claims.Email, claims.Name, role, autoCreate)
+	u, created, err := s.Users.FindOrCreateOIDC(ctx, issuer, claims.Subject, claims.Email, claims.EmailVerified, claims.Name, role, autoCreate)
 	if err != nil {
 		s.Log.Warn("oidc.user_failed", "error", err.Error())
 		writeError(w, http.StatusUnauthorized, "oidc_error", "no local account for this identity")

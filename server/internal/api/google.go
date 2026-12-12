@@ -43,6 +43,9 @@ func (s *Server) googleStatus(w http.ResponseWriter, r *http.Request) {
 // googleConnect is the auth boundary: only a logged-in admin can mint a
 // state, and the browser is then sent to Google.
 func (s *Server) googleConnect(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSiteAdmin(w, r) {
+		return
+	}
 	st, err := s.Sites.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, err)
@@ -92,6 +95,9 @@ func (s *Server) googleCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) googleSetProperty(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSiteAdmin(w, r) {
+		return
+	}
 	st, err := s.Sites.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, err)
@@ -116,6 +122,9 @@ func (s *Server) googleSetProperty(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) googleDisconnect(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSiteAdmin(w, r) {
+		return
+	}
 	st, err := s.Sites.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, err)
