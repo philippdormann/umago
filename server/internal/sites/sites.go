@@ -36,10 +36,12 @@ type Site struct {
 	DefaultRange string `json:"default_range"`
 	// OwnerTeamID pins the site to a team; empty is visible to everyone.
 	OwnerTeamID string `json:"owner_team_id"`
-	HasFavicon  bool   `json:"has_favicon"`
-	Position    int    `json:"position"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	// BadgeEnabled allows the public visitor badge SVG for this site.
+	BadgeEnabled bool   `json:"badge_enabled"`
+	HasFavicon   bool   `json:"has_favicon"`
+	Position     int    `json:"position"`
+	CreatedAt    string `json:"created_at"`
+	UpdatedAt    string `json:"updated_at"`
 }
 
 // Input is the writable subset of a site.
@@ -50,6 +52,7 @@ type Input struct {
 	Accent       *string `json:"accent"`
 	DefaultRange *string `json:"default_range"`
 	OwnerTeamID  *string `json:"owner_team_id"`
+	BadgeEnabled *bool   `json:"badge_enabled"`
 }
 
 // Store persists sites and keeps an in-memory index for the ingest path.
@@ -64,14 +67,23 @@ type Store struct {
 // New returns a Store.
 func New(db *database.DB) *Store { return &Store{db: db, byID: map[string]Site{}} }
 
-const cols = `id, name, domain, home_country, accent, default_range, owner_team_id, favicon IS NOT NULL, position, created_at, updated_at`
+const cols = `id, name, domain, home_country, accent, default_range, owner_team_id, favicon IS NOT NULL, position, created_at, updated_at, badge_enabled`
 
 func scan(row interface{ Scan(...any) error }) (Site, error) {
 	var s Site
 	var fav any
-	err := row.Scan(&s.ID, &s.Name, &s.Domain, &s.HomeCountry, &s.Accent, &s.DefaultRange, &s.OwnerTeamID, &fav, &s.Position, &s.CreatedAt, &s.UpdatedAt)
+	var badge int
+	err := row.Scan(&s.ID, &s.Name, &s.Domain, &s.HomeCountry, &s.Accent, &s.DefaultRange, &s.OwnerTeamID, &fav, &s.Position, &s.CreatedAt, &s.UpdatedAt, &badge)
 	s.HasFavicon = hasFavicon(fav)
+	s.BadgeEnabled = badge != 0
 	return s, err
+}
+
+func boolIntSite(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // hasFavicon interprets `favicon IS NOT NULL`: Postgres returns bool,
@@ -198,8 +210,12 @@ func (s *Store) Create(ctx context.Context, in Input) (Site, error) {
 	if in.OwnerTeamID != nil {
 		site.OwnerTeamID = strings.TrimSpace(*in.OwnerTeamID)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO sites (id, name, domain, home_country, accent, default_range, owner_team_id, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		site.ID, site.Name, site.Domain, site.HomeCountry, site.Accent, site.DefaultRange, site.OwnerTeamID, site.Position, site.CreatedAt, site.UpdatedAt)
+	site.BadgeEnabled = true
+	if in.BadgeEnabled != nil {
+		site.BadgeEnabled = *in.BadgeEnabled
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sites (id, name, domain, home_country, accent, default_range, owner_team_id, position, created_at, updated_at, badge_enabled) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		site.ID, site.Name, site.Domain, site.HomeCountry, site.Accent, site.DefaultRange, site.OwnerTeamID, site.Position, site.CreatedAt, site.UpdatedAt, boolIntSite(site.BadgeEnabled))
 	if database.IsUniqueViolation(err) {
 		return Site{}, fmt.Errorf("%w: %s is already tracked", ErrInvalid, d)
 	}
@@ -248,9 +264,12 @@ func (s *Store) Update(ctx context.Context, id string, in Input) (Site, error) {
 	if in.OwnerTeamID != nil {
 		site.OwnerTeamID = strings.TrimSpace(*in.OwnerTeamID)
 	}
+	if in.BadgeEnabled != nil {
+		site.BadgeEnabled = *in.BadgeEnabled
+	}
 	site.UpdatedAt = ids.Now()
-	_, err = s.db.ExecContext(ctx, `UPDATE sites SET name=?, domain=?, home_country=?, accent=?, default_range=?, owner_team_id=?, updated_at=? WHERE id=?`,
-		site.Name, site.Domain, site.HomeCountry, site.Accent, site.DefaultRange, site.OwnerTeamID, site.UpdatedAt, site.ID)
+	_, err = s.db.ExecContext(ctx, `UPDATE sites SET name=?, domain=?, home_country=?, accent=?, default_range=?, owner_team_id=?, badge_enabled=?, updated_at=? WHERE id=?`,
+		site.Name, site.Domain, site.HomeCountry, site.Accent, site.DefaultRange, site.OwnerTeamID, boolIntSite(site.BadgeEnabled), site.UpdatedAt, site.ID)
 	if database.IsUniqueViolation(err) {
 		return Site{}, fmt.Errorf("%w: %s is already tracked", ErrInvalid, site.Domain)
 	}
@@ -348,6 +367,7 @@ var siteTables = []string{
 	"event_data", "events", "visits", "hourly_stats", "daily_stats", "visit_stats",
 	"google_connections", "search_terms", "polar_connections", "polar_orders",
 	"links", "funnels", "shares", "mail_reports", "mail_report_sent", "annotations", "notification_rules",
+	"goals", "site_grants", "segments",
 }
 
 // Delete removes a site and all of its data.
