@@ -12,7 +12,7 @@
   },
   "devDependencies": {
     "@fontsource/figtree": "5.3.1",
-    "@lucide/svelte": "1.89.0",
+    "@lucide/svelte": "1.91.0",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@tailwindcss/vite": "4.3.5",
     "@tsconfig/svelte": "5.0.9",
