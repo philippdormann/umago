@@ -203,16 +203,20 @@ func (s *Store) key(ctx context.Context) (string, error) {
 	return r.key, nil
 }
 
-// effectiveMode returns the mode honouring the environment pin.
+// effectiveMode returns the mode honouring the environment pin. It
+// reads only the mode column: Lookup runs per distinct IP in the ingest
+// writer, and readRow would pull the whole stored mmdb blob (up to
+// 300 MB) out of the database on every call.
 func (s *Store) effectiveMode(ctx context.Context) string {
 	if s.ModeSet {
 		return s.Mode
 	}
-	r, err := s.readRow(ctx)
+	var mode string
+	err := s.db.QueryRowContext(ctx, `SELECT mode FROM geoip WHERE id = ?`, rowID).Scan(&mode)
 	if err != nil {
 		return ModeOff
 	}
-	return r.mode
+	return mode
 }
 
 // Apply validates and saves a patch, then reloads the reader.
@@ -374,12 +378,12 @@ func (s *Store) setReader(rd *maxminddb.Reader) {
 // return is "" unless the mode is city and the database knows a city.
 // ok is false when disabled, unparsable, private, or unknown.
 func (s *Store) Lookup(ctx context.Context, ipStr string) (country, city string, ok bool) {
-	mode := s.effectiveMode(ctx)
-	if mode == ModeOff {
-		return "", "", false
-	}
 	ip, err := netip.ParseAddr(strings.TrimSpace(ipStr))
 	if err != nil || !ip.IsValid() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return "", "", false
+	}
+	mode := s.effectiveMode(ctx)
+	if mode == ModeOff {
 		return "", "", false
 	}
 	s.mu.RLock()
