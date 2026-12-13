@@ -1079,6 +1079,7 @@
     "/badge/{slug}.svg": {
     "get": {
       "summary": "Public visitor badge SVG (site id or domain)",
+      "description": "Styles: flat (default), flat-square, plastic, for-the-badge, social (legacy ?theme=for-the-badge aliases for-the-badge). Metrics: visitors (default), pageviews, live, powered (static powered-by-umago badge with the Umago mark). ?logo=umago adds the mark to any badge; ?labelColor=#hex recolours the label segment; ?value= overrides the powered badge's text.",
       "parameters": [
         {
           "name": "slug",
@@ -1092,7 +1093,70 @@
           "name": "range",
           "in": "query",
           "schema": {
+            "type": "string",
+            "enum": [
+              "7d",
+              "30d",
+              "90d"
+            ]
+          }
+        },
+        {
+          "name": "metric",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "visitors",
+              "pageviews",
+              "live",
+              "powered"
+            ]
+          }
+        },
+        {
+          "name": "style",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "flat",
+              "flat-square",
+              "plastic",
+              "for-the-badge",
+              "social"
+            ]
+          }
+        },
+        {
+          "name": "label",
+          "in": "query",
+          "schema": {
             "type": "string"
+          }
+        },
+        {
+          "name": "color",
+          "in": "query",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "labelColor",
+          "in": "query",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "logo",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "umago"
+            ]
           }
         }
       ],
@@ -1116,6 +1180,26 @@
           "required": true,
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "name": "range",
+          "in": "query",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "metric",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "visitors",
+              "pageviews",
+              "live",
+              "powered"
+            ]
           }
         }
       ],
