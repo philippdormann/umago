@@ -331,6 +331,33 @@ func acquireMigrationLock(ctx context.Context, db *DB) (func(), error) {
 	return nil, fmt.Errorf("timed out waiting for the migration lock")
 }
 
+// renumberedMigrations maps the pre-1.1.0 file names to the consecutive names
+// shipped in 1.1.0. Those migrations were never in a release, but a local
+// database may already have applied them under the old names; renaming the
+// bookkeeping rows keeps their DDL from being applied twice.
+var renumberedMigrations = map[string]string{
+	"0009_share_options.sql":    "0008_share_options.sql",
+	"0010_ha.sql":               "0009_ha.sql",
+	"0011_identity.sql":         "0010_identity.sql",
+	"0012_goals.sql":            "0011_goals.sql",
+	"0013_token_owners.sql":     "0012_token_owners.sql",
+	"0014_first_weekday.sql":    "0013_first_weekday.sql",
+	"0015_behavior_rollups.sql": "0014_behavior_rollups.sql",
+	"0016_lookup_indexes.sql":   "0015_lookup_indexes.sql",
+	"0017_prune_indexes.sql":    "0016_prune_indexes.sql",
+}
+
+func renumberMigrations(ctx context.Context, db *DB) error {
+	for old, current := range renumberedMigrations {
+		if _, err := db.ExecContext(ctx, `UPDATE schema_migrations SET name = ?
+			WHERE name = ? AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE name = ?)`,
+			current, old, current); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Migrate applies every embedded migration for the DB's dialect not yet
 // recorded in schema_migrations. Migration names are bare filenames, so
 // existing SQLite databases keep working. A cross-replica lock serialises
@@ -347,6 +374,9 @@ func Migrate(ctx context.Context, db *DB) error {
 	}
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
 		return err
+	}
+	if err := renumberMigrations(ctx, db); err != nil {
+		return fmt.Errorf("renumber migrations: %w", err)
 	}
 	names, err := fs.Glob(migrations.FS, dir+"/*.sql")
 	if err != nil {
