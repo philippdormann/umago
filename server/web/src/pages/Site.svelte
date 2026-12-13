@@ -650,8 +650,36 @@
       error = e.message
     }
   }
-  const badgeURL = $derived(site ? `${location.origin}/badge/${site.domain}.svg?range=30d` : '')
-  const badgeMarkdown = $derived(site ? `[![visitors](${badgeURL})](${location.origin})` : '')
+  // Visitor badges: presets + styles for the settings gallery. The style
+  // picker rewrites every preview and copy snippet at once.
+  type BadgeStyle = 'flat' | 'flat-square' | 'plastic' | 'for-the-badge' | 'social'
+  const badgeStyles: { value: BadgeStyle; label: string }[] = [
+    { value: 'flat', label: 'Flat' },
+    { value: 'flat-square', label: 'Flat square' },
+    { value: 'plastic', label: 'Plastic' },
+    { value: 'for-the-badge', label: 'For the badge' },
+    { value: 'social', label: 'Social' },
+  ]
+  let badgeStyle = $state<BadgeStyle>('flat')
+  const badgePresets = $derived(
+    site
+      ? [
+          { id: 'visitors-30d', name: 'Visitors · last 30 days', alt: 'visitors', query: 'range=30d' },
+          { id: 'visitors-7d', name: 'Visitors · last 7 days', alt: 'visitors', query: 'range=7d' },
+          { id: 'pageviews-30d', name: 'Pageviews · last 30 days', alt: 'pageviews', query: 'metric=pageviews&range=30d' },
+          { id: 'live', name: 'Online now', alt: 'online now', query: 'metric=live' },
+          { id: 'powered', name: 'Powered by Umago', alt: 'powered by umago', query: 'metric=powered' },
+        ]
+      : [],
+  )
+  function badgeURLFor(query: string) {
+    if (!site) return ''
+    const base = `${location.origin}/badge/${site.domain}.svg?${query}`
+    return badgeStyle === 'flat' ? base : `${base}&style=${badgeStyle}`
+  }
+  function badgeMarkdownFor(preset: { alt: string; query: string }) {
+    return `[![${preset.alt}](${badgeURLFor(preset.query)})](${location.origin})`
+  }
   async function toggleBadge() {
     if (!site) return
     try {
@@ -1272,12 +1300,26 @@
         <div class="hint">No share links yet. Create one to publish a read-only dashboard.</div>
       {/if}
       <div class="setting">
-        <div class="text"><div class="label">Visitor badge</div><div class="hint">A live SVG badge for READMEs and footers: <code>{badgeURL}</code></div></div>
-        <Button variant="secondary" size="sm" onclick={() => shareCopy.copy(badgeMarkdown, 'badge')}>{shareCopy.copied === 'badge' ? 'Copied' : 'Copy markdown'}</Button>
+        <div class="text"><div class="label">Badges</div><div class="hint">Live SVG badges for READMEs and footers — counts update on their own. Pick a style, then copy the markdown for the badge you want.</div></div>
         <Button variant="secondary" size="sm" onclick={toggleBadge}>{site?.badge_enabled ? 'Disable' : 'Enable'}</Button>
       </div>
-      {#if site?.badge_enabled && badgeURL}
-        <div class="hint"><img src={badgeURL} alt="visitors" height="20" /></div>
+      {#if site?.badge_enabled}
+        <div class="badge-styles" role="group" aria-label="Badge style">
+          <span class="hint">Style</span>
+          {#each badgeStyles as s (s.value)}
+            <button type="button" class="prop" class:on={badgeStyle === s.value} aria-pressed={badgeStyle === s.value} onclick={() => (badgeStyle = s.value)}>{s.label}</button>
+          {/each}
+        </div>
+        {#each badgePresets as p (p.id)}
+          <div class="badge-row">
+            <img src={badgeURLFor(p.query)} alt={p.alt} height={badgeStyle === 'for-the-badge' ? 28 : 20} />
+            <span class="badge-name">{p.name}</span>
+            <Button variant="secondary" size="sm" onclick={() => shareCopy.copy(badgeMarkdownFor(p), 'badge-' + p.id)}>{shareCopy.copied === 'badge-' + p.id ? 'Copied' : 'Copy markdown'}</Button>
+          </div>
+        {/each}
+        <div class="hint">Any badge URL also accepts <code>?label=…</code>, <code>?color=#hex</code>, <code>?labelColor=#hex</code> and <code>?logo=umago</code>.</div>
+      {:else}
+        <div class="hint">Badges are off for this site — visitor counts, online-now and the powered-by badge answer 404 until enabled.</div>
       {/if}
       <div class="setting">
         <div class="text"><div class="label">Site access</div><div class="hint">Direct per-user permissions for this site. They apply on top of team membership; global admins always have full access.</div></div>
@@ -2053,6 +2095,11 @@
   .prop { font: var(--up-type-code); color: var(--up-ink); background: var(--up-bg-hover); border: none; border-radius: var(--up-radius-control); padding: 4px 8px; cursor: pointer; }
   .prop:hover { box-shadow: inset 0 0 0 1px var(--up-border-control); }
   .prop:disabled { opacity: 0.5; cursor: default; }
+  .prop.on { background: var(--up-accent-tint); box-shadow: inset 0 0 0 1px var(--up-accent); }
+  .badge-styles { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .badge-row { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+  .badge-row img { flex-shrink: 0; }
+  .badge-name { font: var(--up-type-meta); color: var(--up-text-muted); flex: 1; }
 
   .segments-bar { display: flex; align-items: center; min-height: 22px; margin-top: 8px; }
   .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
