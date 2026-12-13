@@ -68,7 +68,9 @@ func TestBadgeStyles(t *testing.T) {
 func TestBadgePoweredBy(t *testing.T) {
 	h, domain := badgeTestSite(t)
 	svg := badgeSVG(t, h, "/badge/"+domain+".svg?metric=powered")
-	for _, want := range []string{"powered by", ">umago</text>", umagoIndigo, `fill="` + umagoIndigo + `"`} {
+	// Width regression lock: "umago" (wide m) must fit its segment —
+	// label "powered by" (63.6px + 12 pad + 18 icon) + value (36.5 + 12).
+	for _, want := range []string{"powered by", ">umago</text>", umagoIndigo, `fill="` + umagoIndigo + `"`, `width="141"`} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("powered badge missing %q:\n%s", want, svg)
 		}

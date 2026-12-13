@@ -197,20 +197,17 @@ func xmlEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
 }
 
-// badgeStyle describes one shields-style rendering preset. perChar and
-// pad approximate Verdana metrics (shields uses a measured table; the
-// approximation keeps badges aligned to within a pixel or two).
+// badgeStyle describes one shields-style rendering preset.
 type badgeStyle struct {
-	height    int
-	rx        int
-	fontSize  int
-	perChar   float64
-	letterSp  float64
-	pad       int // total horizontal padding inside a segment
-	upper     bool
-	bold      bool // bold label and value (social bolds the value only)
-	plastic   bool
-	social    bool
+	height   int
+	rx       int
+	fontSize int
+	letterSp float64
+	pad      int // total horizontal padding inside a segment
+	upper    bool
+	bold     bool // bold label and value (social bolds the value only)
+	plastic  bool
+	social   bool
 }
 
 func parseBadgeStyle(q url.Values) badgeStyle {
@@ -221,21 +218,53 @@ func parseBadgeStyle(q url.Values) badgeStyle {
 	}
 	switch name {
 	case "flat-square":
-		return badgeStyle{height: 20, fontSize: 11, perChar: 6.1, pad: 10}
+		return badgeStyle{height: 20, fontSize: 11, pad: 12}
 	case "plastic":
-		return badgeStyle{height: 20, rx: 3, fontSize: 11, perChar: 6.1, pad: 10, plastic: true}
+		return badgeStyle{height: 20, rx: 3, fontSize: 11, pad: 12, plastic: true}
 	case "for-the-badge":
-		return badgeStyle{height: 28, rx: 3, fontSize: 11, perChar: 7.4, letterSp: 1, pad: 16, upper: true, bold: true}
+		return badgeStyle{height: 28, rx: 3, fontSize: 11, letterSp: 1, pad: 16, upper: true, bold: true}
 	case "social":
-		return badgeStyle{height: 20, rx: 3, fontSize: 11, perChar: 6.1, pad: 10, social: true}
+		return badgeStyle{height: 20, rx: 3, fontSize: 11, pad: 12, social: true}
 	default: // flat
-		return badgeStyle{height: 20, rx: 3, fontSize: 11, perChar: 6.1, pad: 10}
+		return badgeStyle{height: 20, rx: 3, fontSize: 11, pad: 12}
+	}
+}
+
+// badgeCharWidth approximates Verdana 11px glyph widths by class — a
+// uniform per-character estimate undercounts wide glyphs (m, w) enough
+// for text to spill out of its segment, so narrow/wide letters differ.
+func badgeCharWidth(r rune) float64 {
+	switch {
+	case r == ' ':
+		return 3.5
+	case strings.ContainsRune("ilj.,:;'!|", r):
+		return 3.4
+	case strings.ContainsRune("ftr-", r):
+		return 4.6
+	case r == 'm':
+		return 10.1
+	case r == 'w':
+		return 9.3
+	case r >= '0' && r <= '9':
+		return 6.7
+	case r >= 'A' && r <= 'Z':
+		return 7.9
+	case r > 127:
+		return 6.7 // non-ASCII: assume a typical lowercase width
+	default:
+		return 6.6
 	}
 }
 
 func badgeTextWidth(text string, st badgeStyle) int {
-	n := float64(utf8.RuneCountInString(text))
-	return int(n*st.perChar+n*st.letterSp) + st.pad
+	w := 0.0
+	for _, r := range text {
+		w += badgeCharWidth(r)
+	}
+	if st.bold {
+		w *= 1.07
+	}
+	return int(w+float64(utf8.RuneCountInString(text))*st.letterSp) + st.pad
 }
 
 // badgeDispatch routes /badge/<slug>.svg|json (ServeMux wildcards must
