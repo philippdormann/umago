@@ -393,7 +393,7 @@ All endpoints are under `/api/v1`. Errors are JSON: `{"error": "code", "message"
 | `UMAGO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. JSON logs on stdout |
 | `UMAGO_TRUST_PROXY` | `true` | Read the client IP from `X-Forwarded-For` / `X-Real-IP`. Keep it on behind a reverse proxy; set `false` when the server is reachable directly, otherwise clients can spoof their IP |
 | `UMAGO_ADMIN_USER` | | Dashboard username; set together with the password |
-| `UMAGO_ADMIN_PASSWORD` | | 8+ characters. Unset = no login |
+| `UMAGO_ADMIN_PASSWORD` | | 8+ characters, not a well-known default. Without a login, set `UMAGO_ALLOW_OPEN=true` |
 | `UMAGO_SECURE_COOKIES` | | Forces the session cookie's `Secure` flag (`true`/`false`). Unset = Secure only over HTTPS (TLS or `X-Forwarded-Proto`) |
 | `UMAGO_MCP_TOKEN` | | Optional fixed bearer token for the [MCP endpoint](#mcp-for-ai-agents); 16+ characters. Tokens minted in Settings work without it |
 | `UMAGO_GOOGLE_CLIENT_ID` | | OAuth client for [Google Search Console](#google-search-terms); set together with the secret |
@@ -476,7 +476,7 @@ Both compose samples work as Git-based applications. Pick `docker-compose.sqlite
 3. Add your domain with HTTPS pointing at port `8080`. For Postgres the `postgres` service needs no domain; it stays on the internal network.
 4. Deploy, open the domain, and sign in. Use `https://umago.example.com/umago.js` in your tracking snippet.
 
-`UMAGO_LOG_LEVEL` defaults to `info`. Leave `UMAGO_RETENTION_DAYS` empty to use the dashboard's saved retention setting (7 days initially); setting it explicitly overrides the dashboard. `UMAGO_MCP_TOKEN` is optional and must be at least 16 characters when set. For Google Search Console, set both `UMAGO_GOOGLE_CLIENT_ID` and `UMAGO_GOOGLE_CLIENT_SECRET`, using `https://umago.example.com/api/v1/google/callback` as the OAuth redirect URI. `UMAGO_ENCRYPTION_KEY` optionally encrypts the stored Google refresh token at rest.
+`UMAGO_LOG_LEVEL` defaults to `info`. Leave `UMAGO_RETENTION_DAYS` empty to use the dashboard's saved retention setting (7 days initially); setting it explicitly overrides the dashboard. `UMAGO_MCP_TOKEN` is optional and must be at least 16 characters when set. For Google Search Console, set both `UMAGO_GOOGLE_CLIENT_ID` and `UMAGO_GOOGLE_CLIENT_SECRET`, using `https://umago.example.com/api/v1/google/callback` as the OAuth redirect URI. `UMAGO_ENCRYPTION_KEY` is required before Umago will store Google, Polar, notification-webhook or MaxMind secrets at rest.
 
 The existing Dockerfile supplies the `/health` check. Keep the data volume (`./data` or `pgdata`) when redeploying to preserve analytics.
 
